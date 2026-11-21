@@ -1,0 +1,6 @@
+{
+  "name": "Chronicles of Aetheria",
+  "description": "An expansive top-down pixel-art open-world fantasy RPG featuring seven kingdoms, real-time weapon combat, mounts, multi-phase bosses, dungeons, crafting, and kingdom army management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

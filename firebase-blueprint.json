@@ -1,0 +1,476 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private Google-authenticated player account metadata isolated strictly to the account owner and super-admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player's Google display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email address (PII, owner-only / super-admin).",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google avatar URL.",
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned account record creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last login or profile sync timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "HeroProfile": {
+      "title": "HeroProfile",
+      "description": "Saved character name, visual appearance, and origin class linked to the player's Google account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Hero display name.",
+          "minLength": 1,
+          "maxLength": 18
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"],
+          "description": "Character stature option."
+        },
+        "hairStyle": {
+          "type": "integer",
+          "description": "Hair style index (0..3)."
+        },
+        "hairColor": {
+          "type": "string",
+          "description": "Hex color for hair.",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "skinColor": {
+          "type": "string",
+          "description": "Hex color for skin tone.",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "faceStyle": {
+          "type": "integer",
+          "description": "Face feature index (0..2)."
+        },
+        "tunicColor": {
+          "type": "string",
+          "description": "Hex color for tunic and armor.",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "cloakColor": {
+          "type": "string",
+          "description": "Hex color for cloak.",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "originClass": {
+          "type": "string",
+          "enum": ["knight", "ranger", "arcanist", "reaver"],
+          "description": "Starting hero discipline."
+        },
+        "hideHelmet": {
+          "type": "boolean",
+          "description": "Whether helmet visuals are hidden to display hair and visage."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "gender",
+        "hairStyle",
+        "hairColor",
+        "skinColor",
+        "faceStyle",
+        "tunicColor",
+        "cloakColor",
+        "originClass",
+        "hideHelmet",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudSaveSlot": {
+      "title": "CloudSaveSlot",
+      "description": "Full persistent player chronicle save slot (character, level 1..800, Ascended Worlds, inventory, equipment, abilities, mounts, quests, kingdom, and army).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slotId": {
+          "type": "string",
+          "enum": ["autosave", "slot_1", "slot_2", "slot_3"],
+          "description": "Save slot identifier.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO timestamp displayed in UI."
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-readable chronicle summary label.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "playTimeSec": {
+          "type": "number",
+          "description": "Total accumulated play time in seconds."
+        },
+        "customization": {
+          "type": "object",
+          "description": "Full character customization map."
+        },
+        "level": {
+          "type": "integer",
+          "description": "Hero level (1..800)."
+        },
+        "xp": {
+          "type": "number",
+          "description": "Current experience points toward next level."
+        },
+        "skillPoints": {
+          "type": "integer",
+          "description": "Unspent attribute skill points."
+        },
+        "attributes": {
+          "type": "object",
+          "description": "Strength, agility, intelligence, vitality map."
+        },
+        "hp": {
+          "type": "number",
+          "description": "Current health points."
+        },
+        "stamina": {
+          "type": "number",
+          "description": "Current stamina points."
+        },
+        "mana": {
+          "type": "number",
+          "description": "Current mana points."
+        },
+        "gold": {
+          "type": "number",
+          "description": "Player gold balance."
+        },
+        "x": {
+          "type": "number",
+          "description": "World X coordinate in pixels."
+        },
+        "y": {
+          "type": "number",
+          "description": "World Y coordinate in pixels."
+        },
+        "currentDungeonId": {
+          "type": "string",
+          "description": "Active dungeon ID or null when in open world.",
+          "maxLength": 64
+        },
+        "currentWorldId": {
+          "type": "string",
+          "enum": ["mortal", "inferno", "abyss", "celestial", "chaos"],
+          "description": "Active realm world tier."
+        },
+        "unlockedWorlds": {
+          "type": "array",
+          "description": "Unlocked world IDs (mortal, inferno, abyss, celestial, chaos)."
+        },
+        "appliedGrantSeq": {
+          "type": "integer",
+          "description": "Highest admin grant sequence already applied to this save."
+        },
+        "inventory": {
+          "type": "array",
+          "description": "Bounded list of inventory item entries (max 200)."
+        },
+        "equipment": {
+          "type": "object",
+          "description": "Equipped gear mapped by EquipSlot."
+        },
+        "unlockedAbilities": {
+          "type": "array",
+          "description": "Unlocked ability IDs (max 32)."
+        },
+        "equippedAbilities": {
+          "type": "array",
+          "description": "4 hotbar ability IDs."
+        },
+        "ownedMounts": {
+          "type": "array",
+          "description": "Owned mount IDs (max 20)."
+        },
+        "activeMountId": {
+          "type": "string",
+          "description": "Active mount ID or null.",
+          "maxLength": 64
+        },
+        "isMounted": {
+          "type": "boolean",
+          "description": "Whether player is currently mounted."
+        },
+        "quests": {
+          "type": "array",
+          "description": "Quest progress list (max 100)."
+        },
+        "discoveredLandmarks": {
+          "type": "array",
+          "description": "Discovered landmark IDs (max 80)."
+        },
+        "defeatedBosses": {
+          "type": "array",
+          "description": "Vanquished boss IDs (max 36)."
+        },
+        "exploredChunks": {
+          "type": "array",
+          "description": "Explored world chunk keys (max 650)."
+        },
+        "openedFeatures": {
+          "type": "array",
+          "description": "Collected chests/shrines/loot keys (max 500)."
+        },
+        "factionRep": {
+          "type": "object",
+          "description": "Faction standing scores."
+        },
+        "kingdom": {
+          "type": "object",
+          "description": "Kingdom treasury, rank, resources, and buildings."
+        },
+        "army": {
+          "type": "array",
+          "description": "Recruited army squads (max 30)."
+        },
+        "armyFormation": {
+          "type": "string",
+          "enum": ["infantry_line", "shield_wall", "archer_line", "cavalry_wedge", "surround"],
+          "description": "Active tactical army formation."
+        },
+        "timeOfDay": {
+          "type": "number",
+          "description": "In-world clock hour (0..24)."
+        },
+        "killsTotal": {
+          "type": "integer",
+          "description": "Total enemies defeated."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "slotId",
+        "savedAt",
+        "label",
+        "playTimeSec",
+        "customization",
+        "level",
+        "xp",
+        "skillPoints",
+        "attributes",
+        "hp",
+        "stamina",
+        "mana",
+        "gold",
+        "x",
+        "y",
+        "currentDungeonId",
+        "currentWorldId",
+        "unlockedWorlds",
+        "appliedGrantSeq",
+        "inventory",
+        "equipment",
+        "unlockedAbilities",
+        "equippedAbilities",
+        "ownedMounts",
+        "activeMountId",
+        "isMounted",
+        "quests",
+        "discoveredLandmarks",
+        "defeatedBosses",
+        "exploredChunks",
+        "openedFeatures",
+        "factionRep",
+        "kingdom",
+        "army",
+        "armyFormation",
+        "timeOfDay",
+        "killsTotal",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerAdminGrants": {
+      "title": "PlayerAdminGrants",
+      "description": "Super-admin issued coins, weapons, powers, and permissions synced to the target player.",
+      "type": "object",
+      "properties": {
+        "grantSeq": { "type": "integer" },
+        "setGold": { "type": "number" },
+        "setLevel": { "type": "integer" },
+        "bonusSkillPoints": { "type": "integer" },
+        "grantedWeapons": { "type": "array" },
+        "grantedAbilities": { "type": "array" },
+        "role": { "type": "string", "enum": ["player", "vip", "moderator", "admin"] },
+        "permissions": { "type": "array" },
+        "playBlocked": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "grantSeq",
+        "setGold",
+        "setLevel",
+        "bonusSkillPoints",
+        "grantedWeapons",
+        "grantedAbilities",
+        "role",
+        "permissions",
+        "playBlocked",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Public game status including global maintenance pause lock and latest update notes/sizes.",
+      "type": "object",
+      "properties": {
+        "gamePaused": { "type": "boolean" },
+        "pauseMessage": { "type": "string" },
+        "latestVersion": { "type": "string" },
+        "latestUpdateTitle": { "type": "string" },
+        "latestUpdateMessage": { "type": "string" },
+        "uploadSizeMb": { "type": "number" },
+        "downloadSizeMb": { "type": "number" },
+        "updatedByEmail": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "gamePaused",
+        "pauseMessage",
+        "latestVersion",
+        "latestUpdateTitle",
+        "latestUpdateMessage",
+        "uploadSizeMb",
+        "downloadSizeMb",
+        "updatedByEmail",
+        "updatedAt"
+      ]
+    },
+    "SystemUpdateEntry": {
+      "title": "SystemUpdateEntry",
+      "description": "Published update release note and package upload/download sizes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "version": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "uploadSizeMb": { "type": "number" },
+        "downloadSizeMb": { "type": "number" },
+        "authorEmail": { "type": "string" },
+        "createdAtIso": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "version",
+        "title",
+        "message",
+        "uploadSizeMb",
+        "downloadSizeMb",
+        "authorEmail",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Google account metadata isolated to owner and super-admin."
+    },
+    "/users/{userId}/profile/{profileId}": {
+      "schema": { "$ref": "#/entities/HeroProfile" },
+      "description": "Player's active cloud character customization profile (document ID: hero)."
+    },
+    "/users/{userId}/saves/{slotId}": {
+      "schema": { "$ref": "#/entities/CloudSaveSlot" },
+      "description": "Full cloud RPG save slots (autosave, slot_1, slot_2, slot_3)."
+    },
+    "/users/{userId}/adminGrants/{grantId}": {
+      "schema": { "$ref": "#/entities/PlayerAdminGrants" },
+      "description": "Admin-assigned coins, weapons, powers, and permissions (document ID: active)."
+    },
+    "/system_config/{configId}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "Global maintenance pause switch and latest update manifest (document ID: global)."
+    },
+    "/system_updates/{updateId}": {
+      "schema": { "$ref": "#/entities/SystemUpdateEntry" },
+      "description": "Published release notes and update upload/download sizes."
+    }
+  }
+}
