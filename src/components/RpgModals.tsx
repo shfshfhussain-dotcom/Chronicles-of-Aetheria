@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Compass, Pencil, Skull, Sparkles, X } from 'lucide-react';
-import { ABILITIES, BIOME_META, ITEMS, LANDMARKS, MOUNTS, QUESTS, WORLD_TILES } from '../game/data';
+import { Beer, Compass, Home, Pencil, Shield, ShoppingBag, Skull, Sparkles, X } from 'lucide-react';
+import { ABILITIES, BIOME_META, ITEMS, LANDMARKS, MOUNTS, QUESTS, WORLD_TILES, computeMountAutoRarity } from '../game/data';
 import { GameEngine } from '../game/engine';
-import { computeDerivedStats, getXpToNext, MAX_LEVEL } from '../game/rules';
-import { getItemIconUrl } from '../game/sprites';
+import { RACE_ADVANTAGES, computeDerivedStats, getRaceSpeedMultiplier, getXpToNext, sanitizePlayerRace } from '../game/rules';
+import { getItemIconUrl, getMountIconUrl } from '../game/sprites';
 import { CharacterCustomization, EquipSlot, NpcDef, PlayerAttributes, Rarity } from '../game/types';
+import { ASCENDED_WORLDS, COLISEUM_HEIGHT, COLISEUM_WIDTH, getWorldMaxLevelCap, getWorldName } from '../game/worlds';
 import { CharacterEditor } from './CharacterEditor';
 
 const RARITY_COLOR: Record<Rarity, string> = {
@@ -18,7 +19,10 @@ const RARITY_COLOR: Record<Rarity, string> = {
 };
 
 function getHeroRankTitle(level: number): string {
-  if (level >= 350) return 'Immortal Sovereign';
+  if (level >= 650) return 'Omega Eternal';
+  if (level >= 550) return 'Celestial Archon';
+  if (level >= 450) return 'Abyssal Sovereign';
+  if (level >= 350) return 'Infernal Warlord';
   if (level >= 250) return 'Mythic Ascendant';
   if (level >= 150) return 'Grand Warlord';
   if (level >= 75) return 'Royal Vanguard';
@@ -38,16 +42,28 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
   const [invFilter, setInvFilter] = useState<'all' | 'weapon' | 'armor' | 'consumable' | 'material'>('all');
   const [editingHero, setEditingHero] = useState(false);
   const [heroDraft, setHeroDraft] = useState<CharacterCustomization>(() => ({ ...engine.state.customization }));
+  const [attrBatch, setAttrBatch] = useState<Record<keyof PlayerAttributes, string>>({
+    strength: '5',
+    agility: '5',
+    intelligence: '5',
+    vitality: '5',
+  });
   const s = engine.state;
-  const derived = computeDerivedStats(s.level, s.attributes, s.equipment);
-  const xpToNext = getXpToNext(s.level);
-  const xpPct = s.level >= MAX_LEVEL ? 100 : xpToNext > 0 ? Math.min(100, (s.xp / xpToNext) * 100) : 100;
 
-  const allocateAttr = (key: keyof PlayerAttributes) => {
-    if (s.skillPoints <= 0) return;
-    s.attributes[key] += 1;
-    s.skillPoints -= 1;
-    engine.autoSaveNow(true);
+  useEffect(() => {
+    if (!editingHero) {
+      setHeroDraft({ ...s.customization });
+    }
+  }, [editingHero, s.customization.race, s.customization.name, drawer]);
+  const worldId = engine.getWorldId();
+  const cap = getWorldMaxLevelCap(worldId, s.unlockedWorlds || ['mortal']);
+  const derived = computeDerivedStats(s.level, s.attributes, s.equipment);
+  const xpToNext = getXpToNext(s.level, cap);
+  const xpPct = s.level >= cap ? 100 : xpToNext > 0 ? Math.min(100, (s.xp / xpToNext) * 100) : 100;
+
+  const allocateAttr = (key: keyof PlayerAttributes, amount: number) => {
+    if (s.skillPoints <= 0 || amount <= 0) return;
+    engine.allocateAttribute(key, amount);
     onRefresh();
   };
 
@@ -82,24 +98,7 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
   };
 
   const buyMount = (mountId: string) => {
-    const m = MOUNTS[mountId];
-    if (!m) return;
-    if (s.ownedMounts.includes(mountId)) {
-      s.activeMountId = mountId;
-      engine.notify(`Selected mount: ${m.name}`);
-      engine.autoSaveNow(true);
-      onRefresh();
-      return;
-    }
-    if (s.gold < m.cost) {
-      engine.notify(`Need ${m.cost}g to acquire ${m.name}`);
-      return;
-    }
-    s.gold -= m.cost;
-    s.ownedMounts.push(mountId);
-    s.activeMountId = mountId;
-    engine.notify(`Acquired ${m.name}! Press [H] to ride.`);
-    engine.autoSaveNow(true);
+    engine.buyOrEquipMount(mountId);
     onRefresh();
   };
 
@@ -155,7 +154,11 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
                 : drawer === 'character'
                 ? 'Hero, Loadout & Mounts'
                 : drawer === 'map'
-                ? 'World Map of Aetheria (360×360)'
+                ? engine.coliseumMode
+                  ? 'Grand Imperial Coliseum · PvP Arena'
+                  : worldId !== 'mortal'
+                  ? `${getWorldName(worldId)} (360×360)`
+                  : 'World Map of Aetheria (360×360)'
                 : drawer}
             </h2>
             <span className="font-mono-num text-xs text-[#fde047]">{s.gold.toLocaleString()} Gold</span>
@@ -195,8 +198,18 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
                           <span>{editingHero ? 'Close Editor' : 'Edit Hero'}</span>
                         </button>
                       </div>
-                      <div className="text-xs text-[#94a3b8]">
-                        {getHeroRankTitle(s.level)} · Level {s.level} / {MAX_LEVEL}
+                      <div className="text-xs text-[#94a3b8] flex flex-wrap items-center gap-1.5">
+                        <span>{getHeroRankTitle(s.level)} · Level {s.level} / {cap}</span>
+                        <span
+                          className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded-[2px] border"
+                          style={{
+                            color: RACE_ADVANTAGES[sanitizePlayerRace(s.customization.race)].accentColor,
+                            borderColor: `${RACE_ADVANTAGES[sanitizePlayerRace(s.customization.race)].accentColor}66`,
+                            backgroundColor: RACE_ADVANTAGES[sanitizePlayerRace(s.customization.race)].badgeBg,
+                          }}
+                        >
+                          {RACE_ADVANTAGES[sanitizePlayerRace(s.customization.race)].name} Race
+                        </span>
                       </div>
                     </div>
                     <div className="text-xs font-mono-num text-[#fde047]">
@@ -210,6 +223,16 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
                         onChange={setHeroDraft}
                         equipment={s.equipment}
                         allowClassSelection={false}
+                        availableGold={s.gold}
+                        onSpendSpinGold={(cost, next) => {
+                          if (cost > 0) {
+                            s.gold = Math.max(0, s.gold - cost);
+                          }
+                          setHeroDraft(next);
+                          engine.updateCustomization(next);
+                          engine.emitHud(true);
+                          onRefresh();
+                        }}
                         saveLabel="Apply Hero Changes"
                         onSaveProfile={(next) => {
                           engine.updateCustomization(next);
@@ -223,7 +246,7 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
                     <div className="flex justify-between text-[11px] font-mono-num text-[#cbd5e1]">
                       <span>Next Rank Progress</span>
                       <span>
-                        {s.level >= MAX_LEVEL
+                        {s.level >= cap
                           ? 'Maximum Mastery'
                           : `${Math.round(s.xp).toLocaleString()} / ${xpToNext.toLocaleString()} XP`}
                       </span>
@@ -238,24 +261,72 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
                 </div>
 
                 <div className="space-y-2">
-                  {(['strength', 'agility', 'intelligence', 'vitality'] as const).map((attr) => (
-                    <div key={attr} className="flex items-center justify-between bg-[#141a24] border border-[#1e293b] px-3 py-2 rounded-sm">
-                      <span className="text-sm capitalize text-[#f3ead8]">{attr}</span>
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono-num text-sm font-bold text-[#c89d54]">
-                          {s.attributes[attr]}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={s.skillPoints <= 0}
-                          onClick={() => allocateAttr(attr)}
-                          className="px-2.5 py-1 text-xs bg-[#c89d54] hover:bg-[#d9b066] disabled:bg-[#334155] text-[#0b0e14] font-bold rounded-sm cursor-pointer disabled:cursor-not-allowed transition-colors"
-                        >
-                          +1
-                        </button>
+                  <div className="flex items-center justify-between text-[11px] text-[#94a3b8]">
+                    <span>Select amount or quick-spend Skill Points</span>
+                    <span className="font-mono-num text-[#fde047] font-semibold">
+                      Available: {s.skillPoints.toLocaleString()}
+                    </span>
+                  </div>
+                  {(['strength', 'agility', 'intelligence', 'vitality'] as const).map((attr) => {
+                    const rawQty = Math.max(1, Math.floor(Number(attrBatch[attr]) || 1));
+                    return (
+                      <div
+                        key={attr}
+                        className="bg-[#141a24] border border-[#1e293b] px-3 py-2.5 rounded-sm space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold capitalize text-[#f3ead8]">{attr}</span>
+                          <span className="font-mono-num text-sm font-bold text-[#c89d54]">
+                            {s.attributes[attr].toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1">
+                            {[1, 5, 10, 50].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                disabled={s.skillPoints <= 0}
+                                onClick={() => allocateAttr(attr, preset)}
+                                className="px-2 py-1 text-[11px] font-mono-num bg-[#c89d54] hover:bg-[#d9b066] disabled:bg-[#334155] disabled:text-[#64748b] text-[#0b0e14] font-bold rounded-sm cursor-pointer disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                              >
+                                +{preset}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              disabled={s.skillPoints <= 0}
+                              onClick={() => allocateAttr(attr, s.skillPoints)}
+                              className="px-2 py-1 text-[11px] font-mono-num bg-[#eab308] hover:bg-[#facc15] disabled:bg-[#334155] disabled:text-[#64748b] text-[#0b0e14] font-extrabold rounded-sm cursor-pointer disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                            >
+                              MAX
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={1}
+                              max={Math.max(1, s.skillPoints)}
+                              aria-label={`${attr} points amount`}
+                              value={attrBatch[attr]}
+                              onChange={(e) =>
+                                setAttrBatch((prev) => ({ ...prev, [attr]: e.target.value }))
+                              }
+                              className="w-16 px-2 py-1 text-xs font-mono-num bg-[#0b0e14] border border-[#334155] focus:border-[#c89d54] text-[#f3ead8] rounded-sm outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={s.skillPoints <= 0}
+                              onClick={() => allocateAttr(attr, rawQty)}
+                              className="px-2.5 py-1 text-[11px] font-bold bg-[#1e293b] hover:bg-[#334155] border border-[#c89d54]/50 disabled:opacity-45 text-[#fde047] rounded-sm cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                            >
+                              Add
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 text-xs bg-[#141a24] border border-[#1e293b] p-3 rounded-sm font-mono-num">
@@ -263,9 +334,38 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
                   <div>Attack Power: {derived.attackDamage}</div>
                   <div>Defense: {derived.defense}</div>
                   <div>Crit Chance: {Math.round(derived.critChance * 100)}%</div>
-                  <div>Move Speed: {Math.round(derived.moveSpeed)}</div>
+                  <div>Move Speed: {Math.round(derived.moveSpeed * getRaceSpeedMultiplier(s.customization.race))}</div>
                   <div>Attack Speed: {derived.attackSpeed.toFixed(2)}x</div>
                 </div>
+
+                {/* Active Race Passive & Skills Summary */}
+                {(() => {
+                  const curRace = RACE_ADVANTAGES[sanitizePlayerRace(s.customization.race)];
+                  return (
+                    <div
+                      className="p-2.5 rounded-sm border space-y-1 text-xs"
+                      style={{
+                        borderColor: `${curRace.accentColor}55`,
+                        backgroundColor: `${curRace.badgeBg}aa`,
+                      }}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-display font-bold" style={{ color: curRace.accentColor }}>
+                          {curRace.name} Bloodline · {curRace.tagline}
+                        </span>
+                        <span className="text-[10px] text-[#e2e8f0]">{curRace.passiveLabel}</span>
+                      </div>
+                      {curRace.skills.map((sk) => (
+                        <div key={sk.id} className="text-[11px] text-[#cbd5e1]">
+                          <span className="font-mono-num font-bold" style={{ color: curRace.accentColor }}>
+                            [{sk.keyHint}]
+                          </span>{' '}
+                          <strong>{sk.name}:</strong> {sk.description}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 {/* Equipped Gear Slots */}
                 <div>
@@ -315,19 +415,39 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
               {/* Mounts & Customizable Ability Hotbar */}
               <div className="space-y-4">
                 <div>
-                  <h3 className="text-xs font-semibold text-[#c89d54] mb-2">Mounts &amp; War Steeds [H]</h3>
-                  <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <h3 className="text-xs font-semibold text-[#c89d54]">
+                      Mounts &amp; Model Horses [H] ({s.ownedMounts.length}/{Object.keys(MOUNTS).length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => engine.setDrawer('store')}
+                      className="px-2.5 py-1 bg-[#1e293b] hover:bg-[#2a3850] border border-[#c89d54]/50 text-[11px] font-bold text-[#fde047] rounded-sm flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <ShoppingBag className="w-3 h-3" />
+                      <span>Open Pixel Store [U]</span>
+                    </button>
+                  </div>
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                     {Object.values(MOUNTS).map((m) => {
                       const owned = s.ownedMounts.includes(m.id);
                       const active = s.activeMountId === m.id;
+                      const autoInfo = computeMountAutoRarity(m);
                       return (
-                        <div key={m.id} className="flex items-center justify-between bg-[#141a24] p-2.5 rounded-sm border border-[#1e293b]">
-                          <div className="min-w-0 pr-2">
-                            <div className="text-xs font-bold" style={{ color: RARITY_COLOR[m.rarity] }}>
-                              {m.name} {active ? '· Active' : ''}
-                            </div>
-                            <div className="text-[11px] text-[#94a3b8]">
-                              {Math.round(m.speedBonus * 100)}% Speed · +{m.armorBonus} Armor
+                        <div key={m.id} className="flex items-center justify-between bg-[#141a24] p-2 rounded-sm border border-[#1e293b] gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={getMountIconUrl(m.id)}
+                              alt={m.name}
+                              className="w-10 h-10 pixelated shrink-0 rounded-sm border border-[#c89d54]/30"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold truncate" style={{ color: RARITY_COLOR[autoInfo.rarity] }}>
+                                {m.name} {active ? '· Active' : ''}
+                              </div>
+                              <div className="text-[11px] text-[#94a3b8] font-mono-num truncate">
+                                <span className="uppercase">{autoInfo.rarity}</span> ({autoInfo.score}) · {Math.round((m.speedBonus - 1) * 100)}% Spd · +{m.armorBonus} Arm
+                              </div>
                             </div>
                           </div>
                           <button
@@ -341,7 +461,7 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
                                 : 'bg-[#c89d54] hover:bg-[#d9b066] text-[#0b0e14]'
                             }`}
                           >
-                            {active ? 'Equipped' : owned ? 'Summon' : `Buy ${m.cost}g`}
+                            {active ? 'Equipped' : owned ? 'Summon' : `Buy ${m.cost.toLocaleString()}g`}
                           </button>
                         </div>
                       );
@@ -482,7 +602,182 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
             </div>
           )}
 
-          {drawer === 'map' && (
+          {drawer === 'map' && engine.coliseumMode && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div className="md:col-span-2 relative aspect-[56/44] max-h-[460px] bg-[#1a130d] border border-[#c89d54]/55 rounded-sm overflow-hidden">
+                <div
+                  className="absolute inset-4 rounded-full border-4 border-[#94a3b8]/40 bg-[#b48352]/25"
+                  aria-hidden="true"
+                />
+                {engine.remotePlayers.map((rp) => (
+                  <div
+                    key={rp.clientId}
+                    style={{
+                      left: `${(rp.x / 32 / COLISEUM_WIDTH) * 100}%`,
+                      top: `${(rp.y / 32 / COLISEUM_HEIGHT) * 100}%`,
+                    }}
+                    title={`${rp.name} (Lv ${rp.level})`}
+                    className="absolute z-10 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center pointer-events-none"
+                  >
+                    <span className="w-3 h-3 rounded-full bg-[#ef4444] border border-white" />
+                    <span className="mt-0.5 px-1 bg-[#0b0e14]/90 text-[9px] text-[#fca5a5] rounded-sm whitespace-nowrap">
+                      {rp.name}
+                    </span>
+                  </div>
+                ))}
+                <div
+                  style={{
+                    left: `${(engine.state.x / 32 / COLISEUM_WIDTH) * 100}%`,
+                    top: `${(engine.state.y / 32 / COLISEUM_HEIGHT) * 100}%`,
+                  }}
+                  className="absolute z-20 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-[#38bdf8] shadow-lg pointer-events-none"
+                />
+              </div>
+
+              <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
+                <h3 className="text-xs font-semibold text-[#c89d54]">
+                  Gladiators in Arena ({engine.remotePlayers.length + 1})
+                </h3>
+                <div className="bg-[#141a24] p-2.5 rounded-sm border border-[#38bdf8]/40">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#f3ead8]">
+                    <span>{s.customization.name} (You)</span>
+                    <span className="font-mono-num text-[#fde047]">
+                      K {engine.pvpKills} / D {engine.pvpDeaths}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#94a3b8]">Lv {s.level} · HP {Math.round(s.hp)}/{derived.maxHp}</div>
+                </div>
+                {engine.remotePlayers.map((rp) => (
+                  <div key={rp.clientId} className="bg-[#141a24] p-2.5 rounded-sm border border-[#ef4444]/35">
+                    <div className="flex items-center justify-between text-xs font-bold text-[#fca5a5]">
+                      <span>{rp.name}</span>
+                      <span className="font-mono-num text-[#cbd5e1]">
+                        K {rp.kills || 0} / D {rp.deaths || 0}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#94a3b8]">
+                      Lv {rp.level} · HP {Math.round(rp.hp || 100)}/{Math.round(rp.maxHp || 100)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {drawer === 'map' && !engine.coliseumMode && worldId !== 'mortal' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div
+                className="md:col-span-2 relative aspect-square max-h-[500px] bg-[#0b0e14] border rounded-sm overflow-hidden"
+                style={{
+                  backgroundImage: `radial-gradient(circle at center, ${ASCENDED_WORLDS[worldId].ambientColor}, #0b0e14)`,
+                  borderColor: `${ASCENDED_WORLDS[worldId].themeColor}88`,
+                }}
+              >
+                <div className="absolute inset-0 p-3 text-xs font-display font-bold opacity-55 pointer-events-none" style={{ color: ASCENDED_WORLDS[worldId].themeColor }}>
+                  {ASCENDED_WORLDS[worldId].name} · {ASCENDED_WORLDS[worldId].subtitle}
+                </div>
+                {ASCENDED_WORLDS[worldId].places.map((p) => {
+                  const isBoss = p.kind === 'boss_lair';
+                  const isTavern = p.kind === 'tavern';
+                  const isVillage = p.kind === 'village';
+                  const isSanctuary = p.kind === 'sanctuary';
+                  const labelAbove = isSanctuary
+                    ? ASCENDED_WORLDS[worldId].places.some((o) => o.kind === 'tavern' && o.tileY > p.tileY)
+                    : isTavern && p.tileY < 180;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        engine.fastTravelToAscendedPlace(p);
+                        onRefresh();
+                      }}
+                      title={`${p.name} (Lv ${p.recommendedLevel}) — Click to Fast Travel`}
+                      style={{
+                        left: `${(p.tileX / WORLD_TILES) * 100}%`,
+                        top: `${(p.tileY / WORLD_TILES) * 100}%`,
+                      }}
+                      className="absolute z-10 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center cursor-pointer"
+                    >
+                      <span
+                        className={`w-5 h-5 rounded-sm border flex items-center justify-center ${
+                          isBoss
+                            ? 'bg-[#991b1b] border-[#fde047] text-white'
+                            : isTavern
+                            ? 'bg-[#b45309] border-[#fde047] text-[#fef3c7]'
+                            : isVillage
+                            ? 'bg-[#15803d] border-[#bbf7d0] text-white'
+                            : isSanctuary
+                            ? 'bg-[#1d4ed8] border-[#bfdbfe] text-white'
+                            : 'bg-[#1e293b] border-[#f3ead8] text-[#fde047]'
+                        }`}
+                      >
+                        {isBoss ? (
+                          <Skull className="w-3 h-3" />
+                        ) : isTavern ? (
+                          <Beer className="w-3 h-3" />
+                        ) : isVillage ? (
+                          <Home className="w-3 h-3" />
+                        ) : isSanctuary ? (
+                          <Shield className="w-3 h-3" />
+                        ) : (
+                          <Compass className="w-3 h-3" />
+                        )}
+                      </span>
+                      <span
+                        className={`absolute px-1.5 py-0.5 text-[9px] leading-none rounded-sm whitespace-nowrap bg-[#0d1117]/95 text-[#fde047] border border-[#c89d54]/60 ${
+                          isSanctuary ? 'left-0 -ml-1' : 'left-1/2 -translate-x-1/2'
+                        } ${labelAbove ? 'bottom-full mb-1' : 'top-full mt-1'}`}
+                      >
+                        {p.name}
+                      </span>
+                    </button>
+                  );
+                })}
+                <div
+                  style={{
+                    left: `${(engine.state.x / 32 / WORLD_TILES) * 100}%`,
+                    top: `${(engine.state.y / 32 / WORLD_TILES) * 100}%`,
+                  }}
+                  className="absolute z-20 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-[#dc2626] shadow-lg pointer-events-none"
+                />
+              </div>
+
+              <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+                <h3 className="text-xs font-semibold text-[#c89d54]">
+                  {ASCENDED_WORLDS[worldId].name} Places ({ASCENDED_WORLDS[worldId].places.length})
+                </h3>
+                {ASCENDED_WORLDS[worldId].places.map((p) => (
+                  <div key={p.id} className="bg-[#141a24] p-2.5 rounded-sm border border-[#1e293b]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#f3ead8] truncate flex items-center gap-1.5">
+                        {p.kind === 'tavern' && <Beer className="w-3.5 h-3.5 text-[#fbbf24] shrink-0" />}
+                        {p.kind === 'village' && <Home className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />}
+                        {p.kind === 'boss_lair' && <Skull className="w-3.5 h-3.5 text-[#f87171] shrink-0" />}
+                        <span className="truncate">{p.name}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          engine.fastTravelToAscendedPlace(p);
+                          onRefresh();
+                        }}
+                        className="px-2 py-1 bg-[#c89d54] hover:bg-[#d9b066] text-[#0b0e14] text-[10px] font-bold rounded-sm cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Travel
+                      </button>
+                    </div>
+                    <div className="text-[11px] text-[#94a3b8] mt-0.5">
+                      Lv {p.recommendedLevel} · {p.kind === 'tavern' ? 'Lobby Bar & Tavern' : p.kind.replace('_', ' ')}
+                    </div>
+                    <div className="text-[10px] text-[#64748b] mt-0.5">{p.description}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {drawer === 'map' && !engine.coliseumMode && worldId === 'mortal' && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               {/* Interactive Spatial Region Map */}
               <div className="md:col-span-2 relative aspect-square max-h-[500px] bg-[#0b0e14] border border-[#c89d54]/45 rounded-sm overflow-hidden">
@@ -502,6 +797,7 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
                   const disc = s.discoveredLandmarks.includes(lm.id);
                   const isDungeon = lm.kind === 'dungeon';
                   const isShrine = lm.kind === 'shrine';
+                  const isTavern = lm.kind === 'tavern';
                   return (
                     <button
                       key={lm.id}
@@ -528,6 +824,10 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
                             ? disc
                               ? 'bg-[#7e22ce] border-[#fde047] text-white'
                               : 'bg-[#3b0764] border-[#6b21a8] text-[#cbd5e1]'
+                            : isTavern
+                            ? disc
+                              ? 'bg-[#b45309] border-[#fde047] text-[#fef3c7]'
+                              : 'bg-[#451a03] border-[#78350f] text-[#cbd5e1]'
                             : isShrine
                             ? disc
                               ? 'bg-[#0284c7] border-[#e0f2fe] text-white'
@@ -539,6 +839,8 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
                       >
                         {isDungeon ? (
                           <Skull className="w-2.5 h-2.5" />
+                        ) : isTavern ? (
+                          <Beer className="w-2.5 h-2.5" />
                         ) : isShrine ? (
                           <Sparkles className="w-2.5 h-2.5" />
                         ) : (
@@ -642,6 +944,36 @@ export const RpgModals: React.FC<RpgModalsProps> = ({ drawer, engine, npc, onClo
               <p className="text-sm text-[#f3ead8] bg-[#141a24] border border-[#c89d54]/30 p-4 rounded-sm leading-relaxed">
                 “{npc.greeting}”
               </p>
+
+              {(npc.canRest || npc.role === 'innkeeper') && (
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#451a03]/40 border border-[#fbbf24]/55 p-4 rounded-sm">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-sm bg-[#b45309]/50 border border-[#fbbf24]/60 flex items-center justify-center shrink-0">
+                      <Beer className="w-5 h-5 text-[#fde047]" />
+                    </div>
+                    <div>
+                      <div className="font-display text-sm font-bold text-[#fde047]">
+                        Lobby Bar &amp; Hearth Rest
+                      </div>
+                      <div className="text-xs text-[#fed7aa]">
+                        Rest inside to restore 100% HP, Stamina, Mana, Mount Stamina &amp; reset Skill cooldowns.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      engine.restAtTavern(npc);
+                      onRefresh();
+                    }}
+                    className="btn-sovereign px-4 py-2 text-[#0b0e14] text-xs font-bold rounded-sm cursor-pointer whitespace-nowrap"
+                  >
+                    {npc.restCost && npc.restCost > 0
+                      ? `Rest at Lobby Bar (${npc.restCost}g)`
+                      : 'Rest & Refresh (Free)'}
+                  </button>
+                </div>
+              )}
 
               {/* NPC Quests */}
               {(npc.questIds || []).length > 0 && (

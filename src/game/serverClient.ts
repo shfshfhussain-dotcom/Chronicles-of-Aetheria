@@ -1,8 +1,18 @@
 import {
+  AgentBrainMode,
+  AgentRace,
   CharacterCustomization,
+  GameWorldId,
+  PartyInvite,
+  PartyMember,
+  PartyRallyCoordination,
+  PartyState,
+  PvpHitEvent,
+  PvpKillfeedEntry,
   RealmServerInfo,
   RealmServerPayload,
   RealmServerPlayer,
+  WorldAgentState,
 } from './types';
 
 const CLIENT_ID_KEY = 'aetheria_client_id';
@@ -19,6 +29,9 @@ export const DEFAULT_CUSTOMIZATION: CharacterCustomization = {
   cloakColor: '#b91c1c',
   originClass: 'knight',
   hideHelmet: false,
+  race: 'human',
+  unlockedRaces: [],
+  raceSpinsUsed: 0,
 };
 
 export function getClientOwnerId(): string {
@@ -38,9 +51,18 @@ export function loadHeroProfile(): CharacterCustomization {
     const raw = localStorage.getItem(HERO_PROFILE_KEY);
     if (!raw) return { ...DEFAULT_CUSTOMIZATION };
     const parsed = JSON.parse(raw) as Partial<CharacterCustomization>;
+    const validRaces = ['human', 'rabbit', 'devil', 'shark'];
+    const race = validRaces.includes(String(parsed.race)) ? (parsed.race as CharacterCustomization['race']) : 'human';
+    const unlockedRaces = Array.isArray(parsed.unlockedRaces)
+      ? Array.from(new Set(parsed.unlockedRaces.filter((r): r is NonNullable<CharacterCustomization['race']> => validRaces.includes(String(r)))))
+      : [];
+    const raceSpinsUsed = typeof parsed.raceSpinsUsed === 'number' && Number.isFinite(parsed.raceSpinsUsed) ? Math.max(0, Math.floor(parsed.raceSpinsUsed)) : 0;
     return {
       ...DEFAULT_CUSTOMIZATION,
       ...parsed,
+      race,
+      unlockedRaces,
+      raceSpinsUsed,
       name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim().slice(0, 18) : 'Alden',
     };
   } catch {
@@ -49,9 +71,18 @@ export function loadHeroProfile(): CharacterCustomization {
 }
 
 export function saveHeroProfile(custom: CharacterCustomization): CharacterCustomization {
+  const validRaces = ['human', 'rabbit', 'devil', 'shark'];
+  const race = validRaces.includes(String(custom.race)) ? custom.race : 'human';
+  const unlockedRaces = Array.isArray(custom.unlockedRaces)
+    ? Array.from(new Set(custom.unlockedRaces.filter((r): r is NonNullable<CharacterCustomization['race']> => validRaces.includes(String(r)))))
+    : [];
+  const raceSpinsUsed = typeof custom.raceSpinsUsed === 'number' && Number.isFinite(custom.raceSpinsUsed) ? Math.max(0, Math.floor(custom.raceSpinsUsed)) : 0;
   const clean: CharacterCustomization = {
     ...DEFAULT_CUSTOMIZATION,
     ...custom,
+    race,
+    unlockedRaces,
+    raceSpinsUsed,
     name: custom.name.trim().slice(0, 18) || 'Alden',
   };
   try {
@@ -132,6 +163,66 @@ export async function verifyServerJoin(
   return json;
 }
 
+export async function fetchWorldAgents(): Promise<WorldAgentState[]> {
+  const res = await fetch('/api/agents');
+  if (!res.ok) throw new Error('Unable to load living world adventurers');
+  const json = (await res.json()) as { agents: WorldAgentState[] };
+  return json.agents || [];
+}
+
+export async function createWorldAgentApi(payload: {
+  name?: string;
+  race: AgentRace;
+  brainMode: AgentBrainMode;
+  worldId: GameWorldId;
+  level?: number;
+  x?: number;
+  y?: number;
+  guardOwnerId?: string | null;
+  guardOwnerName?: string | null;
+  createdBy?: string;
+}): Promise<WorldAgentState> {
+  const res = await fetch('/api/agents', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const json = (await res.json()) as { agent?: WorldAgentState; error?: string };
+  if (!res.ok || !json.agent) throw new Error(json.error || 'Failed to summon world adventurer');
+  return json.agent;
+}
+
+export async function updateWorldAgentApi(
+  id: string,
+  payload: Partial<WorldAgentState>
+): Promise<WorldAgentState> {
+  const res = await fetch(`/api/agents/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const json = (await res.json()) as { agent?: WorldAgentState; error?: string };
+  if (!res.ok || !json.agent) throw new Error(json.error || 'Failed to update world adventurer');
+  return json.agent;
+}
+
+export async function deleteWorldAgentApi(id: string): Promise<void> {
+  const res = await fetch(`/api/agents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Failed to remove world adventurer');
+}
+
+export interface RemoteVfxPacket {
+  kind: string;
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  color: string;
+  color2: string;
+  isHeavy?: boolean;
+  label?: string;
+}
+
 class RealmSocketClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
@@ -142,11 +233,21 @@ class RealmSocketClient {
   public connected = false;
   public activeServer: RealmServerInfo | null = null;
   public roomPlayers: RealmServerPlayer[] = [];
+  public activeParty: PartyState | null = null;
+  public pendingPartyInvites: PartyInvite[] = [];
+  public worldAgents: WorldAgentState[] = [];
 
   private serversListeners = new Set<(servers: RealmServerInfo[]) => void>();
   private roomListeners = new Set<(players: RealmServerPlayer[]) => void>();
+  private agentsListeners = new Set<(agents: WorldAgentState[]) => void>();
   private pingListeners = new Set<(ms: number, connected: boolean) => void>();
   private kickedListeners = new Set<(reason: string) => void>();
+  private pvpHitListeners = new Set<(hit: PvpHitEvent) => void>();
+  private pvpVfxListeners = new Set<(senderId: string, vfx: RemoteVfxPacket) => void>();
+  private killfeedListeners = new Set<(entry: PvpKillfeedEntry) => void>();
+  private partyListeners = new Set<(party: PartyState | null) => void>();
+  private partyInviteListeners = new Set<(invites: PartyInvite[]) => void>();
+  private partyRallyListeners = new Set<(rally: PartyRallyCoordination | null) => void>();
   private pendingJoinResolve: ((s: RealmServerInfo) => void) | null = null;
   private pendingJoinReject: ((err: Error) => void) | null = null;
 
@@ -184,11 +285,22 @@ class RealmSocketClient {
             players?: RealmServerPlayer[];
             error?: string;
             reason?: string;
+            hit?: PvpHitEvent;
+            senderId?: string;
+            vfx?: RemoteVfxPacket;
+            entry?: PvpKillfeedEntry;
+            party?: PartyState;
+            invite?: PartyInvite;
+            rally?: PartyRallyCoordination;
+            agents?: WorldAgentState[];
           };
 
           if (msg.type === 'pong' && typeof msg.ts === 'number') {
             this.pingMs = Math.max(2, Math.min(999, Date.now() - msg.ts));
             this.emitPing();
+          } else if (msg.type === 'agents:list' && Array.isArray(msg.agents)) {
+            this.worldAgents = msg.agents;
+            for (const cb of this.agentsListeners) cb(this.worldAgents);
           } else if (msg.type === 'servers:list' && msg.servers) {
             for (const cb of this.serversListeners) cb(msg.servers);
           } else if (msg.type === 'server:joined' && msg.server) {
@@ -211,6 +323,27 @@ class RealmSocketClient {
           } else if (msg.type === 'room:players' && msg.players) {
             this.roomPlayers = msg.players;
             for (const cb of this.roomListeners) cb(msg.players);
+          } else if (msg.type === 'pvp:hit' && msg.hit) {
+            for (const cb of this.pvpHitListeners) cb(msg.hit);
+          } else if (msg.type === 'pvp:vfx' && msg.senderId && msg.vfx) {
+            for (const cb of this.pvpVfxListeners) cb(msg.senderId, msg.vfx);
+          } else if (msg.type === 'pvp:killfeed' && msg.entry) {
+            for (const cb of this.killfeedListeners) cb(msg.entry);
+          } else if (msg.type === 'party:update' && msg.party) {
+            this.activeParty = msg.party;
+            for (const cb of this.partyListeners) cb(this.activeParty);
+          } else if (msg.type === 'party:invite_received' && msg.invite) {
+            const inv = msg.invite;
+            this.pendingPartyInvites = [inv, ...this.pendingPartyInvites.filter((i) => i.partyId !== inv.partyId)];
+            for (const cb of this.partyInviteListeners) cb(this.pendingPartyInvites);
+          } else if (msg.type === 'party:rally_prompt' && msg.rally) {
+            const rally = msg.rally;
+            if (this.activeParty) this.activeParty.activeRally = rally;
+            for (const cb of this.partyRallyListeners) cb(rally);
+          } else if (msg.type === 'party:disbanded') {
+            this.activeParty = null;
+            for (const cb of this.partyListeners) cb(null);
+            for (const cb of this.partyRallyListeners) cb(null);
           } else if (msg.type === 'server:kicked') {
             this.activeServer = null;
             this.roomPlayers = [];
@@ -252,6 +385,36 @@ class RealmSocketClient {
     return () => this.roomListeners.delete(cb);
   }
 
+  public subscribeWorldAgents(cb: (agents: WorldAgentState[]) => void): () => void {
+    this.ensureConnected();
+    this.agentsListeners.add(cb);
+    if (this.worldAgents.length > 0) cb(this.worldAgents);
+    return () => this.agentsListeners.delete(cb);
+  }
+
+  public syncWorldAgentsState(agents: WorldAgentState[]): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && agents.length > 0) {
+      this.ws.send(JSON.stringify({ type: 'agent:sync', agents }));
+    }
+  }
+
+  public claimWorldAgentGuard(agentId: string, ownerId: string | null, ownerName: string | null): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'agent:guard_claim', agentId, ownerId, ownerName }));
+    }
+  }
+
+  public sendAgentPvpAttack(payload: {
+    agentId: string;
+    targetClientId: string;
+    damage: number;
+    weaponId?: string;
+  }): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'agent:pvp_attack', ...payload }));
+    }
+  }
+
   public subscribeStatus(cb: (ms: number, connected: boolean) => void): () => void {
     this.pingListeners.add(cb);
     cb(this.pingMs, this.connected);
@@ -261,6 +424,21 @@ class RealmSocketClient {
   public subscribeKicked(cb: (reason: string) => void): () => void {
     this.kickedListeners.add(cb);
     return () => this.kickedListeners.delete(cb);
+  }
+
+  public subscribePvpHit(cb: (hit: PvpHitEvent) => void): () => void {
+    this.pvpHitListeners.add(cb);
+    return () => this.pvpHitListeners.delete(cb);
+  }
+
+  public subscribePvpVfx(cb: (senderId: string, vfx: RemoteVfxPacket) => void): () => void {
+    this.pvpVfxListeners.add(cb);
+    return () => this.pvpVfxListeners.delete(cb);
+  }
+
+  public subscribeKillfeed(cb: (entry: PvpKillfeedEntry) => void): () => void {
+    this.killfeedListeners.add(cb);
+    return () => this.killfeedListeners.delete(cb);
   }
 
   public async joinRoom(
@@ -274,7 +452,6 @@ class RealmSocketClient {
       throw new Error(check.error || 'Cannot join realm server');
     }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      // Fallback to verified server info if socket still connecting
       this.activeServer = check.server;
       this.roomPlayers = check.server.players || [];
       return check.server;
@@ -312,9 +489,133 @@ class RealmSocketClient {
   public syncPlayer(player: RealmServerPlayer): void {
     if (!this.activeServer || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const now = performance.now();
-    if (now - this.lastSyncAt < 90) return;
+    if (now - this.lastSyncAt < 65) return;
     this.lastSyncAt = now;
     this.ws.send(JSON.stringify({ type: 'player:sync', player }));
+  }
+
+  public sendPvpAttack(attack: {
+    x: number;
+    y: number;
+    facing: number;
+    range: number;
+    damage: number;
+    isHeavy?: boolean;
+    isAoE?: boolean;
+    critChance?: number;
+    critMult?: number;
+    element?: string;
+    weaponId?: string;
+    isOwnerSkill?: 'justice' | 'nuke' | 'roar';
+  }): void {
+    if (!this.activeServer || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'pvp:attack', attack }));
+  }
+
+  public sendPvpVfx(vfx: RemoteVfxPacket): void {
+    if (!this.activeServer || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'pvp:vfx', vfx }));
+  }
+
+  public subscribeParty(cb: (party: PartyState | null) => void): () => void {
+    this.partyListeners.add(cb);
+    cb(this.activeParty);
+    return () => this.partyListeners.delete(cb);
+  }
+
+  public subscribePartyInvites(cb: (invites: PartyInvite[]) => void): () => void {
+    this.partyInviteListeners.add(cb);
+    cb(this.pendingPartyInvites);
+    return () => this.partyInviteListeners.delete(cb);
+  }
+
+  public subscribePartyRally(cb: (rally: PartyRallyCoordination | null) => void): () => void {
+    this.partyRallyListeners.add(cb);
+    cb(this.activeParty?.activeRally || null);
+    return () => this.partyRallyListeners.delete(cb);
+  }
+
+  public createParty(party: PartyState): void {
+    this.activeParty = party;
+    for (const cb of this.partyListeners) cb(party);
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'party:create', party }));
+    }
+  }
+
+  public sendPartyInvite(invite: PartyInvite & { toId: string }): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'party:invite', invite }));
+    }
+  }
+
+  public respondPartyInvite(response: {
+    partyId: string;
+    accepted: boolean;
+    member?: PartyMember;
+    fromId?: string;
+    fromName?: string;
+    fromClass?: PartyMember['originClass'];
+    fromLevel?: number;
+  }): void {
+    this.pendingPartyInvites = this.pendingPartyInvites.filter((i) => i.partyId !== response.partyId);
+    for (const cb of this.partyInviteListeners) cb(this.pendingPartyInvites);
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'party:invite_response', ...response }));
+    }
+  }
+
+  public syncPartyMember(partyId: string, member: PartyMember): void {
+    if (this.activeParty && this.activeParty.partyId === partyId) {
+      const idx = this.activeParty.members.findIndex((m) => m.id === member.id);
+      if (idx >= 0) {
+        this.activeParty.members[idx] = { ...this.activeParty.members[idx], ...member };
+      }
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'party:member_sync', partyId, member }));
+    }
+  }
+
+  public initiatePartyRally(rally: PartyRallyCoordination): void {
+    if (this.activeParty && this.activeParty.partyId === rally.partyId) {
+      this.activeParty.activeRally = rally;
+      for (const cb of this.partyListeners) cb(this.activeParty);
+      for (const cb of this.partyRallyListeners) cb(rally);
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'party:rally_start', rally }));
+    }
+  }
+
+  public clearPartyRally(partyId: string): void {
+    if (this.activeParty && this.activeParty.partyId === partyId) {
+      this.activeParty.activeRally = null;
+      for (const cb of this.partyListeners) cb(this.activeParty);
+      for (const cb of this.partyRallyListeners) cb(null);
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'party:rally_clear', partyId }));
+    }
+  }
+
+  public leaveParty(partyId: string, memberId: string): void {
+    if (this.activeParty && this.activeParty.partyId === partyId) {
+      if (this.activeParty.leaderId === memberId && this.activeParty.members.length <= 1) {
+        this.activeParty = null;
+      } else {
+        this.activeParty.members = this.activeParty.members.filter((m) => m.id !== memberId);
+        if (this.activeParty.leaderId === memberId && this.activeParty.members.length > 0) {
+          this.activeParty.leaderId = this.activeParty.members[0].id;
+          this.activeParty.leaderName = this.activeParty.members[0].name;
+          this.activeParty.members[0].isLeader = true;
+        }
+      }
+      for (const cb of this.partyListeners) cb(this.activeParty);
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'party:leave', partyId, memberId }));
+    }
   }
 
   public leaveRoom(): void {

@@ -107,6 +107,19 @@
           "type": "boolean",
           "description": "Whether helmet visuals are hidden to display hair and visage."
         },
+        "race": {
+          "type": "string",
+          "enum": ["human", "rabbit", "devil", "shark"],
+          "description": "Active avatar race."
+        },
+        "unlockedRaces": {
+          "type": "array",
+          "description": "Races unlocked via Spin-to-Unlock (max 4)."
+        },
+        "raceSpinsUsed": {
+          "type": "integer",
+          "description": "Total race wheel spins used (1st free, 2nd+ 150M gold)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -218,12 +231,12 @@
         },
         "currentWorldId": {
           "type": "string",
-          "enum": ["mortal", "inferno", "abyss", "celestial", "chaos"],
+          "enum": ["mortal", "inferno", "abyss", "celestial", "chaos", "heaven"],
           "description": "Active realm world tier."
         },
         "unlockedWorlds": {
           "type": "array",
-          "description": "Unlocked world IDs (mortal, inferno, abyss, celestial, chaos)."
+          "description": "Unlocked world IDs (mortal, inferno, abyss, celestial, chaos, heaven)."
         },
         "appliedGrantSeq": {
           "type": "integer",
@@ -239,7 +252,7 @@
         },
         "unlockedAbilities": {
           "type": "array",
-          "description": "Unlocked ability IDs (max 32)."
+          "description": "Unlocked ability IDs (max 64)."
         },
         "equippedAbilities": {
           "type": "array",
@@ -247,11 +260,20 @@
         },
         "ownedMounts": {
           "type": "array",
-          "description": "Owned mount IDs (max 20)."
+          "description": "Owned mount/horse IDs (max 60)."
         },
         "activeMountId": {
           "type": "string",
           "description": "Active mount ID or null.",
+          "maxLength": 64
+        },
+        "ownedCompanions": {
+          "type": "array",
+          "description": "Owned tamed companion IDs (max 30)."
+        },
+        "activeCompanionId": {
+          "type": "string",
+          "description": "Active companion ID or null.",
           "maxLength": 64
         },
         "isMounted": {
@@ -302,6 +324,26 @@
         "killsTotal": {
           "type": "integer",
           "description": "Total enemies defeated."
+        },
+        "lastLoginDate": {
+          "type": "string",
+          "description": "ISO date string of last daily login."
+        },
+        "loginStreak": {
+          "type": "integer",
+          "description": "Consecutive daily login count."
+        },
+        "party": {
+          "type": "object",
+          "description": "Active coordinated party roster and shared kingdom rally status."
+        },
+        "unlockedSkills": {
+          "type": "array",
+          "description": "Unlocked Grimoire skill IDs (max 60)."
+        },
+        "skillProgress": {
+          "type": "object",
+          "description": "Grimoire training task progress and mastery map."
         },
         "createdAt": {
           "type": "string",
@@ -371,6 +413,7 @@
         "role": { "type": "string", "enum": ["player", "vip", "moderator", "admin"] },
         "permissions": { "type": "array" },
         "playBlocked": { "type": "boolean" },
+        "assignedRace": { "type": "string", "enum": ["human", "rabbit", "devil", "shark"] },
         "updatedBy": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -445,6 +488,57 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AccountVault": {
+      "title": "AccountVault",
+      "description": "Permanent cross-slot account progression vault storing unlocked races, owned weapons/gear, owned model horses, companions, Grimoire skills, attributes, skill points, gold, and realms forever.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "unlockedRaces": { "type": "array" },
+        "activeRace": { "type": "string", "enum": ["human", "rabbit", "devil", "shark"] },
+        "raceSpinsUsed": { "type": "integer" },
+        "ownedItemIds": { "type": "array" },
+        "ownedMounts": { "type": "array" },
+        "activeMountId": { "type": "string" },
+        "ownedCompanions": { "type": "array" },
+        "activeCompanionId": { "type": "string" },
+        "unlockedAbilities": { "type": "array" },
+        "unlockedSkills": { "type": "array" },
+        "skillProgress": { "type": "object" },
+        "unlockedWorlds": { "type": "array" },
+        "defeatedBosses": { "type": "array" },
+        "highestLevel": { "type": "integer" },
+        "gold": { "type": "number" },
+        "skillPoints": { "type": "integer" },
+        "attributes": { "type": "object" },
+        "updatedAtIso": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "unlockedRaces",
+        "activeRace",
+        "raceSpinsUsed",
+        "ownedItemIds",
+        "ownedMounts",
+        "activeMountId",
+        "ownedCompanions",
+        "activeCompanionId",
+        "unlockedAbilities",
+        "unlockedSkills",
+        "skillProgress",
+        "unlockedWorlds",
+        "defeatedBosses",
+        "highestLevel",
+        "gold",
+        "skillPoints",
+        "attributes",
+        "updatedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -454,7 +548,7 @@
     },
     "/users/{userId}/profile/{profileId}": {
       "schema": { "$ref": "#/entities/HeroProfile" },
-      "description": "Player's active cloud character customization profile (document ID: hero)."
+      "description": "Player's active cloud character customization profile ('hero') and permanent account progression vault ('vault')."
     },
     "/users/{userId}/saves/{slotId}": {
       "schema": { "$ref": "#/entities/CloudSaveSlot" },

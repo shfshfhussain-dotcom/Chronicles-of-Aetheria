@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { Cloud, RefreshCw, Save, UploadCloud, X } from 'lucide-react';
+import { Cloud, Gauge, Monitor, RefreshCw, Save, SlidersHorizontal, Sparkles, UploadCloud, X, Zap } from 'lucide-react';
 import { audioManager } from '../game/audio';
 import {
   ARMY_UNITS,
@@ -11,9 +11,9 @@ import {
   ITEMS,
 } from '../game/data';
 import { GameEngine } from '../game/engine';
-import { computeArmyPower, computeKingdomTotals, MAX_LEVEL } from '../game/rules';
+import { computeArmyPower, computeKingdomTotals, FPS_PROFILES, MAX_LEVEL } from '../game/rules';
 import { getItemIconUrl } from '../game/sprites';
-import { ArmyFormation, HudSnapshot, SaveSlotData } from '../game/types';
+import { ArmyFormation, HudSnapshot, SaveSlotData, TargetFps } from '../game/types';
 import { useFirebase } from './FirebaseProvider';
 
 interface KingdomCraftProps {
@@ -418,6 +418,221 @@ export const KingdomCraftModals: React.FC<KingdomCraftProps> = ({ drawer, engine
   );
 };
 
+interface FrameRateSelectorProps {
+  targetFps: TargetFps;
+  measuredFps?: number;
+  onSelectFps: (fps: TargetFps) => void;
+}
+
+export const FrameRateSelector: React.FC<FrameRateSelectorProps> = ({
+  targetFps,
+  measuredFps,
+  onSelectFps,
+}) => {
+  const activeProfile = FPS_PROFILES.find((p) => p.fps === targetFps) || FPS_PROFILES[1];
+
+  return (
+    <div className="space-y-3 bg-[#111722] border border-[#c89d54]/30 p-3.5 rounded-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Monitor className="w-4 h-4 text-[#c89d54]" />
+          <div>
+            <h3 className="text-xs font-semibold text-[#c89d54] uppercase tracking-wider">
+              Display &amp; Frame Rate Cap
+            </h3>
+            <p className="text-[10px] text-[#94a3b8]">
+              Controls combat loop pacing, animations &amp; camera smoothness
+            </p>
+          </div>
+        </div>
+        <div
+          className="px-2.5 py-1 rounded-sm border text-[11px] font-mono-num font-bold flex items-center gap-1.5"
+          style={{
+            borderColor: `${activeProfile.accentHex}70`,
+            backgroundColor: `${activeProfile.accentHex}16`,
+            color: activeProfile.accentHex,
+          }}
+        >
+          <Gauge className="w-3.5 h-3.5" />
+          <span>{measuredFps ? `${measuredFps} / ${targetFps} FPS` : `${targetFps} FPS Active`}</span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2">
+        {FPS_PROFILES.map((profile) => {
+          const active = profile.fps === targetFps;
+          return (
+            <button
+              key={profile.fps}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelectFps(profile.fps)}
+              style={{
+                borderColor: active ? profile.accentHex : 'rgba(51, 65, 85, 0.7)',
+                backgroundColor: active ? `${profile.accentHex}18` : '#141a24',
+              }}
+              className="relative p-2.5 rounded-sm border text-left transition-all cursor-pointer group hover:border-[#c89d54]/70"
+            >
+              {/* Top Tier Accent Bar */}
+              <div
+                className="h-1 w-full rounded-full mb-2 transition-opacity"
+                style={{
+                  backgroundColor: profile.accentHex,
+                  opacity: active ? 1 : 0.28,
+                }}
+              />
+              <div className="flex items-center justify-between gap-1">
+                <span
+                  className="font-display text-sm font-extrabold tracking-tight"
+                  style={{ color: active ? profile.accentHex : '#f3ead8' }}
+                >
+                  {profile.label}
+                </span>
+                {profile.fps === 120 ? (
+                  <Zap className="w-3.5 h-3.5 shrink-0" style={{ color: profile.accentHex }} />
+                ) : profile.fps === 60 ? (
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: profile.accentHex }} />
+                ) : (
+                  <Gauge className="w-3.5 h-3.5 shrink-0" style={{ color: profile.accentHex }} />
+                )}
+              </div>
+              <div className="text-[11px] font-semibold text-[#e2e8f0] mt-0.5 truncate">
+                {profile.tierName}
+              </div>
+              <div className="text-[10px] font-mono-num text-[#94a3b8] mt-0.5">
+                {profile.frameTimeMs} / frame
+              </div>
+              <div className="text-[10px] text-[#94a3b8] mt-1 leading-snug">
+                {profile.description}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+interface SettingsModalProps {
+  targetFps: TargetFps;
+  measuredFps?: number;
+  onSelectFps: (fps: TargetFps) => void;
+  onClose: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  targetFps,
+  measuredFps,
+  onSelectFps,
+  onClose,
+}) => {
+  const [masterVol, setMasterVol] = useState(audioManager.masterVol);
+  const [musicVol, setMusicVol] = useState(audioManager.musicVol);
+  const [sfxVol, setSfxVol] = useState(audioManager.sfxVol);
+
+  const updateVol = (m: number, mu: number, sf: number) => {
+    setMasterVol(m);
+    setMusicVol(mu);
+    setSfxVol(sf);
+    audioManager.setVolumes(m, mu, sf, audioManager.muted);
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+    >
+      <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Game Settings"
+        initial={{ opacity: 0, scale: 0.95, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.95 }}
+        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+        className="ornate-panel w-full max-w-xl p-6 rounded-sm space-y-5 max-h-[90vh] overflow-y-auto"
+      >
+        <div className="flex items-center justify-between border-b border-[#c89d54]/25 pb-3">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-[#c89d54]" />
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#f3ead8]">Realm Display &amp; Audio Settings</h2>
+              <p className="text-[11px] text-[#94a3b8]">Saved automatically to your device profile</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Close Settings"
+            onClick={onClose}
+            className="p-1 text-[#94a3b8] hover:text-[#f3ead8] cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <FrameRateSelector
+          targetFps={targetFps}
+          measuredFps={measuredFps}
+          onSelectFps={onSelectFps}
+        />
+
+        <div className="space-y-2.5 bg-[#141a24] border border-[#1e293b] p-3.5 rounded-sm">
+          <h3 className="text-xs font-semibold text-[#c89d54]">Sound &amp; Soundtrack</h3>
+          <label className="flex items-center justify-between text-xs text-[#cbd5e1]">
+            <span>Master Volume</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={masterVol}
+              onChange={(e) => updateVol(Number(e.target.value), musicVol, sfxVol)}
+              className="w-44 accent-[#c89d54]"
+            />
+          </label>
+          <label className="flex items-center justify-between text-xs text-[#cbd5e1]">
+            <span>Music OST</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={musicVol}
+              onChange={(e) => updateVol(masterVol, Number(e.target.value), sfxVol)}
+              className="w-44 accent-[#c89d54]"
+            />
+          </label>
+          <label className="flex items-center justify-between text-xs text-[#cbd5e1]">
+            <span>Combat &amp; Ambience SFX</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={sfxVol}
+              onChange={(e) => updateVol(masterVol, musicVol, Number(e.target.value))}
+              className="w-44 accent-[#c89d54]"
+            />
+          </label>
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn-sovereign px-5 py-2 text-[#0b0e14] text-xs font-bold rounded-sm cursor-pointer"
+          >
+            Done
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+};
+
 interface SystemModalProps {
   hud: HudSnapshot;
   saves: SaveSlotData[];
@@ -428,6 +643,7 @@ interface SystemModalProps {
   onReturnTitle: () => void;
   onContinueAfterVictory?: () => void;
   onPlayAgain: () => void;
+  onSelectFps: (fps: TargetFps) => void;
 }
 
 export const SystemModal: React.FC<SystemModalProps> = ({
@@ -440,6 +656,7 @@ export const SystemModal: React.FC<SystemModalProps> = ({
   onReturnTitle,
   onContinueAfterVictory,
   onPlayAgain,
+  onSelectFps,
 }) => {
   const { user, signingIn, cloudSyncing, signInWithGoogle, refreshCloudData } = useFirebase();
   const [masterVol, setMasterVol] = useState(audioManager.masterVol);
@@ -482,7 +699,7 @@ export const SystemModal: React.FC<SystemModalProps> = ({
             <div>
               <span className="text-[#94a3b8] block">Level</span>
               <span className="text-base font-bold text-[#fde047]">
-                {hud.level}/{MAX_LEVEL}
+                {hud.level}/{hud.maxLevelCap || MAX_LEVEL}
               </span>
             </div>
             <div>
@@ -502,7 +719,7 @@ export const SystemModal: React.FC<SystemModalProps> = ({
                 onClick={onContinueAfterVictory}
                 className="btn-sovereign w-full py-3 text-[#0b0e14] font-display font-bold text-sm tracking-wider rounded-sm cursor-pointer whitespace-nowrap"
               >
-                Continue Toward Lv 350
+                Continue Your Legend
               </button>
             )}
             <button
@@ -545,11 +762,11 @@ export const SystemModal: React.FC<SystemModalProps> = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="ornate-panel w-full max-w-lg p-6 rounded-sm space-y-5"
+        className="ornate-panel w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 rounded-sm space-y-4"
       >
         <div className="flex items-center justify-between border-b border-[#c89d54]/25 pb-3">
           <div>
-            <h2 className="font-display text-xl font-bold text-[#f3ead8]">Chronicle Paused</h2>
+            <h2 className="font-display text-xl font-bold text-[#f3ead8]">Chronicle Paused &amp; Settings</h2>
             <p className="text-[11px] text-[#94a3b8] mt-0.5 flex items-center gap-1.5">
               <Save className="w-3 h-3 text-[#4ade80]" />
               <span>Autosave active · Progress saved on milestones &amp; exit</span>
@@ -563,6 +780,13 @@ export const SystemModal: React.FC<SystemModalProps> = ({
             Resume
           </button>
         </div>
+
+        {/* Display Refresh / Frame Rate Selector (30 / 60 / 120 FPS) */}
+        <FrameRateSelector
+          targetFps={hud.targetFps}
+          measuredFps={hud.measuredFps}
+          onSelectFps={onSelectFps}
+        />
 
         {/* Audio Controls */}
         <div className="space-y-2.5 bg-[#141a24] border border-[#1e293b] p-3.5 rounded-sm">

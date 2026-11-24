@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ChevronRight, Cloud, CloudOff, Globe, LogOut, Pencil, RefreshCw, RotateCcw, Shield, Sparkles, Sword, UploadCloud } from 'lucide-react';
+import { ChevronRight, Cloud, CloudOff, Crown, Download, Globe, LogOut, Pencil, RefreshCw, RotateCcw, Shield, SlidersHorizontal, Sparkles, Sword, UploadCloud } from 'lucide-react';
 import {
   fetchRealmServers,
   loadHeroProfile,
   realmSocket,
   saveHeroProfile,
 } from '../game/serverClient';
-import { CharacterCustomization, RealmServerInfo, SaveSlotData } from '../game/types';
+import { CharacterCustomization, PlayerRace, RealmServerInfo, SaveSlotData, TargetFps } from '../game/types';
+import { getWorldMaxLevelCap } from '../game/worlds';
+import { createDefaultAccountVault, mergeAccountVaults } from '../game/cloudSyncLogic';
+import { loadLocalAccountVault, saveLocalAccountVault } from '../game/storage';
 import { CharacterEditor } from './CharacterEditor';
 import { useFirebase } from './FirebaseProvider';
 import { ServerBrowser } from './ServerBrowser';
@@ -15,11 +18,19 @@ import { ServerBrowser } from './ServerBrowser';
 interface TitleScreenProps {
   existingSaves: SaveSlotData[];
   cloudSlotIds: string[];
+  targetFps?: TargetFps;
   onStartNew: (custom: CharacterCustomization) => void;
   onContinue: (save: SaveSlotData) => void;
-  onUpdateSaveCustomization: (save: SaveSlotData, nextCustom: CharacterCustomization) => void;
+  onUpdateSaveCustomization: (
+    save: SaveSlotData,
+    nextCustom: CharacterCustomization,
+    goldCost?: number
+  ) => Promise<SaveSlotData | void> | void;
   onJoinServer: (server: RealmServerInfo, custom: CharacterCustomization, password?: string) => Promise<void>;
   onUploadSaveToCloud?: (save: SaveSlotData) => Promise<void>;
+  onOpenUpdates?: () => void;
+  onOpenSettings?: () => void;
+  onOpenAdmin?: () => void;
 }
 
 function formatSavedTime(iso: string): string {
@@ -37,21 +48,29 @@ function formatSavedTime(iso: string): string {
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   existingSaves,
   cloudSlotIds,
+  targetFps = 60,
   onStartNew,
   onContinue,
   onUpdateSaveCustomization,
   onJoinServer,
   onUploadSaveToCloud,
+  onOpenUpdates,
+  onOpenSettings,
+  onOpenAdmin,
 }) => {
   const {
     user,
+    isSuperAdmin,
+    systemConfig,
     signingIn,
     cloudSyncing,
     cloudError,
     cloudHeroProfile,
+    accountVault,
     signInWithGoogle,
     signOutGoogle,
     syncHeroToCloud,
+    syncVaultToCloud,
     refreshCloudData,
     clearCloudError,
   } = useFirebase();
@@ -62,14 +81,51 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [editingSavedTarget, setEditingSavedTarget] = useState<SaveSlotData | null>(null);
   const [forgeFeedback, setForgeFeedback] = useState<string | null>(null);
   const [onlineServersCount, setOnlineServersCount] = useState<number | null>(null);
+  const lastCloudSyncKeyRef = useRef<string>('');
 
   const latestSave = existingSaves[0] || null;
 
   useEffect(() => {
-    if (cloudHeroProfile && view !== 'forge') {
-      setCustom(cloudHeroProfile);
+    if (view === 'forge') return;
+    const syncKey = `${cloudHeroProfile?.name || ''}:${cloudHeroProfile?.race || ''}:${accountVault?.activeRace || ''}:${accountVault?.updatedAtIso || ''}:${(accountVault?.unlockedRaces || []).join(',')}`;
+    if (!syncKey || syncKey === lastCloudSyncKeyRef.current) return;
+    lastCloudSyncKeyRef.current = syncKey;
+
+    if (cloudHeroProfile) {
+      setCustom((prev) => {
+        const mergedRaces = Array.from(
+          new Set<PlayerRace>([
+            ...(cloudHeroProfile.unlockedRaces || []),
+            ...(accountVault?.unlockedRaces || []),
+            ...(prev.unlockedRaces || []),
+          ])
+        ).slice(0, 4);
+        const resolvedRace = cloudHeroProfile.race || accountVault?.activeRace || prev.race || 'human';
+        return {
+          ...cloudHeroProfile,
+          race: resolvedRace,
+          unlockedRaces: mergedRaces.length > 0 ? mergedRaces : cloudHeroProfile.unlockedRaces,
+          raceSpinsUsed: Math.max(
+            cloudHeroProfile.raceSpinsUsed || 0,
+            accountVault?.raceSpinsUsed || 0,
+            prev.raceSpinsUsed || 0
+          ),
+        };
+      });
+    } else if (accountVault) {
+      setCustom((prev) => {
+        const mergedRaces = Array.from(
+          new Set<PlayerRace>([...(accountVault.unlockedRaces || []), ...(prev.unlockedRaces || [])])
+        ).slice(0, 4);
+        return {
+          ...prev,
+          race: accountVault.activeRace || prev.race || 'human',
+          unlockedRaces: mergedRaces.length > 0 ? mergedRaces : prev.unlockedRaces,
+          raceSpinsUsed: Math.max(accountVault.raceSpinsUsed || 0, prev.raceSpinsUsed || 0),
+        };
+      });
     }
-  }, [cloudHeroProfile, view]);
+  }, [cloudHeroProfile, accountVault, view]);
 
   useEffect(() => {
     fetchRealmServers()
@@ -98,8 +154,30 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     const clean = saveHeroProfile(nextCustom);
     setCustom(clean);
     void syncHeroToCloud(clean);
+    const scope = user?.uid || 'local';
+    const localVault = accountVault || loadLocalAccountVault(scope) || createDefaultAccountVault(scope);
+    const nowIso = new Date().toISOString();
+    const nextVault = mergeAccountVaults(
+      {
+        unlockedRaces: Array.from(
+          new Set<PlayerRace>([
+            ...(clean.unlockedRaces || []),
+            ...(clean.race && clean.race !== 'human' ? [clean.race] : []),
+          ])
+        ).slice(0, 4),
+        activeRace: clean.race || localVault.activeRace || 'human',
+        raceSpinsUsed: Math.max(localVault.raceSpinsUsed, clean.raceSpinsUsed || 0),
+        updatedAtIso: nowIso,
+      },
+      localVault,
+      scope
+    );
+    nextVault.activeRace = clean.race || nextVault.activeRace || 'human';
+    nextVault.updatedAtIso = nowIso;
+    saveLocalAccountVault(nextVault, scope);
+    void syncVaultToCloud(nextVault);
     if (editingSavedTarget) {
-      onUpdateSaveCustomization(editingSavedTarget, clean);
+      void onUpdateSaveCustomization(editingSavedTarget, clean);
       setForgeFeedback(`Updated saved hero "${clean.name}"${user ? ' & synced to Google Cloud' : ''}!`);
     } else {
       setForgeFeedback(`Saved character profile "${clean.name}"${user ? ' & synced to Google Cloud' : ''}!`);
@@ -110,8 +188,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.22 }}
+      transition={{ duration: 0.2 }}
       className="fixed inset-0 z-20 flex flex-col justify-between p-5 md:p-10 pointer-events-none"
     >
       {/* Atmospheric Edge Scrim keeping center castle vista readable */}
@@ -127,7 +204,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Top Menu Navigation Bar */}
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 pointer-events-auto">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {(
             [
               ['home', 'Main Menu'],
@@ -159,6 +236,43 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <span className="relative z-10">{label}</span>
             </button>
           ))}
+
+          {onOpenUpdates && (
+            <button
+              type="button"
+              onClick={onOpenUpdates}
+              className="px-3.5 py-2 text-xs font-display font-bold tracking-wider rounded-sm border bg-[#111622]/90 text-[#bae6fd] border-[#38bdf8]/40 hover:bg-[#1a2436] hover:border-[#38bdf8]/80 cursor-pointer whitespace-nowrap flex items-center gap-1.5 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 text-[#38bdf8]" />
+              <span>Updates</span>
+              <span className="text-[10px] font-mono-num text-[#38bdf8]">
+                {systemConfig.latestVersion} · ↓{systemConfig.downloadSizeMb}MB
+              </span>
+            </button>
+          )}
+
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="px-3.5 py-2 text-xs font-display font-bold tracking-wider rounded-sm border bg-[#111622]/90 text-[#f3ead8] border-[#c89d54]/40 hover:bg-[#1a2234] hover:border-[#c89d54]/80 cursor-pointer whitespace-nowrap flex items-center gap-1.5 transition-colors"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#c89d54]" />
+              <span>Settings</span>
+              <span className="text-[10px] font-mono-num text-[#fde047]">{targetFps} FPS</span>
+            </button>
+          )}
+
+          {isSuperAdmin && onOpenAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="px-3.5 py-2 text-xs font-display font-bold tracking-wider rounded-sm border bg-[#451a03]/85 text-[#fde047] border-[#fbbf24]/75 hover:bg-[#78350f]/90 cursor-pointer whitespace-nowrap flex items-center gap-1.5 transition-colors"
+            >
+              <Crown className="w-3.5 h-3.5 text-[#fbbf24]" />
+              <span>Admin Panel</span>
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -221,6 +335,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="hidden sm:flex items-center gap-2 text-xs text-[#cbd5e1] bg-[#111622]/90 border border-[#c89d54]/30 px-3 py-1.5 rounded-sm">
             <span>Active Hero:</span>
             <span className="font-display font-bold text-[#fde047]">{custom.name || 'Alden'}</span>
+            <span className="text-[10px] uppercase font-mono-num px-1.5 py-0.5 rounded-[2px] bg-[#1e293b] text-[#38bdf8] border border-[#38bdf8]/40">
+              {custom.race || 'human'}
+            </span>
             <button
               type="button"
               onClick={openNewForge}
@@ -319,6 +436,43 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 onChange={setCustom}
                 equipment={editingSavedTarget?.equipment}
                 allowClassSelection={!editingSavedTarget}
+                availableGold={Math.max(editingSavedTarget?.gold ?? latestSave?.gold ?? 0, accountVault?.gold ?? 0)}
+                onSpendSpinGold={async (cost, nextCustom) => {
+                  const clean = saveHeroProfile(nextCustom);
+                  setCustom(clean);
+                  void syncHeroToCloud(clean);
+                  const targetSave = editingSavedTarget || latestSave;
+                  if (targetSave) {
+                    const updated = await onUpdateSaveCustomization(targetSave, clean, cost);
+                    if (editingSavedTarget && updated) {
+                      setEditingSavedTarget(updated);
+                    }
+                  } else {
+                    const scope = user?.uid || 'local';
+                    const localVault = accountVault || loadLocalAccountVault(scope) || createDefaultAccountVault(scope);
+                    const nowIso = new Date().toISOString();
+                    const nextVault = mergeAccountVaults(
+                      {
+                        gold: Math.max(0, (localVault.gold || 0) - cost),
+                        unlockedRaces: Array.from(
+                          new Set<PlayerRace>([
+                            ...(clean.unlockedRaces || []),
+                            ...(clean.race && clean.race !== 'human' ? [clean.race] : []),
+                          ])
+                        ).slice(0, 4),
+                        activeRace: clean.race || localVault.activeRace || 'human',
+                        raceSpinsUsed: Math.max(localVault.raceSpinsUsed, clean.raceSpinsUsed || 0),
+                        updatedAtIso: nowIso,
+                      },
+                      localVault,
+                      scope
+                    );
+                    nextVault.activeRace = clean.race || nextVault.activeRace || 'human';
+                    nextVault.updatedAtIso = nowIso;
+                    saveLocalAccountVault(nextVault, scope);
+                    void syncVaultToCloud(nextVault);
+                  }
+                }}
                 saveLabel={editingSavedTarget ? 'Save Changes to Chronicle' : 'Save Hero Profile'}
                 onSaveProfile={handleSaveHero}
                 embarkLabel={
@@ -326,12 +480,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     ? `Continue as ${custom.name.trim() || 'Hero'}`
                     : `Embark as ${custom.name.trim() || 'Alden'}`
                 }
-                onEmbark={(finalCustom) => {
+                onEmbark={async (finalCustom) => {
                   const clean = saveHeroProfile(finalCustom);
                   setCustom(clean);
                   if (editingSavedTarget) {
-                    const updatedSave: SaveSlotData = { ...editingSavedTarget, customization: clean };
-                    onUpdateSaveCustomization(editingSavedTarget, clean);
+                    const updatedSave =
+                      (await onUpdateSaveCustomization(editingSavedTarget, clean)) || {
+                        ...editingSavedTarget,
+                        customization: clean,
+                        savedAt: new Date().toISOString(),
+                      };
                     onContinue(updatedSave);
                   } else {
                     onStartNew(clean);
@@ -345,8 +503,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="max-w-xl pointer-events-auto"
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className="max-w-2xl pointer-events-auto"
             >
               {/* Custom Inline SVG Crown & Crossed Blades Emblem */}
               <div className="flex items-center gap-4 mb-4">
@@ -379,10 +537,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
 
               <p
-                className="text-sm md:text-base text-[#cbd5e1] max-w-md mb-6 leading-relaxed"
+                className="text-sm md:text-base text-[#cbd5e1] max-w-xl mb-6 leading-relaxed"
                 style={{ textShadow: '0 2px 6px rgba(0,0,0,0.92)' }}
               >
-                Explore seven expansive kingdoms across a 360×360 open world, join or host custom Realm Servers, forge your hero, and ascend to Level 350.
+                Explore seven expansive kingdoms across a 360×360 open world, clash inside the PvP Imperial Coliseum, and ascend beyond Level 350 into four mythic realms.
               </p>
 
               <div className="space-y-4">
@@ -431,7 +589,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           </button>
                         </div>
                         <div className="text-xs font-mono-num text-[#cbd5e1] mt-0.5 flex flex-wrap items-center gap-x-2">
-                          <span className="text-[#fde047] font-semibold">Lv {latestSave.level} / 350</span>
+                          <span className="text-[#fde047] font-semibold">
+                            Lv {latestSave.level} /{' '}
+                            {getWorldMaxLevelCap(
+                              latestSave.currentWorldId || 'mortal',
+                              latestSave.unlockedWorlds || ['mortal']
+                            )}
+                          </span>
                           <span aria-hidden="true">·</span>
                           <span>{latestSave.gold}g</span>
                           <span aria-hidden="true">·</span>
@@ -505,12 +669,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     data-start="true"
                     onClick={() => onStartNew(saveHeroProfile(custom))}
-                    className="btn-sovereign px-6 py-3.5 text-[#0b0e14] font-display font-bold text-sm tracking-wider rounded-sm flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                    className="btn-sovereign px-5 py-3 text-[#0b0e14] font-display font-bold text-sm tracking-wider rounded-sm flex items-center gap-2 cursor-pointer whitespace-nowrap"
                   >
                     <Sword className="w-4 h-4" />
                     <span>{latestSave ? 'New Adventure' : 'Begin Adventure'}</span>
@@ -519,7 +683,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setView('servers')}
-                    className="px-5 py-3.5 bg-[#111622]/95 hover:bg-[#1a2234] text-[#fde047] text-sm font-medium rounded-sm border border-[#c89d54]/60 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                    className="px-4 py-3 bg-[#111622]/95 hover:bg-[#1a2234] text-[#fde047] text-sm font-medium rounded-sm border border-[#c89d54]/60 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap"
                   >
                     <Globe className="w-4 h-4 text-[#c89d54]" />
                     <span>Realm Servers</span>
@@ -531,7 +695,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   <button
                     type="button"
                     onClick={openNewForge}
-                    className="px-5 py-3.5 bg-[#111622]/95 hover:bg-[#1a2234] text-[#c89d54] text-sm font-medium rounded-sm border border-[#c89d54]/45 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="px-4 py-3 bg-[#111622]/95 hover:bg-[#1a2234] text-[#c89d54] text-sm font-medium rounded-sm border border-[#c89d54]/45 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <Shield className="w-4 h-4" />
                     <span>Character Forge</span>

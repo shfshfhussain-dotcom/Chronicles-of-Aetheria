@@ -28,7 +28,11 @@ export type TileType =
   | 'wall'
   | 'dungeon_floor'
   | 'dungeon_wall'
-  | 'wood_dock';
+  | 'wood_dock'
+  | 'white_marble'
+  | 'gold_brick'
+  | 'heaven_cloud'
+  | 'arena_gold';
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythical';
 
@@ -132,6 +136,7 @@ export interface InventoryEntry {
 }
 
 export type Gender = 'male' | 'female';
+export type PlayerRace = 'human' | 'rabbit' | 'devil' | 'shark';
 
 export interface CharacterCustomization {
   name: string;
@@ -144,6 +149,9 @@ export interface CharacterCustomization {
   cloakColor: string;
   originClass: 'knight' | 'ranger' | 'arcanist' | 'reaver';
   hideHelmet?: boolean;
+  race?: PlayerRace;
+  unlockedRaces?: PlayerRace[];
+  raceSpinsUsed?: number;
 }
 
 export interface PlayerAttributes {
@@ -171,15 +179,39 @@ export interface MountDef {
   id: string;
   name: string;
   kind: 'horse' | 'warhorse' | 'royal_horse' | 'dire_wolf' | 'elder_stag' | 'dragon';
+  horseModel?: 'standard' | 'dappled' | 'war' | 'royal' | 'inferno' | 'frost' | 'storm' | 'celestial' | 'void' | 'seraph';
   speedBonus: number; // multiplier e.g. 1.55
   maxStamina: number;
   maxHp: number;
   armorBonus: number;
   saddleColor: string;
   coatColor: string;
+  maneColor?: string;
+  auraColor?: string;
+  hasWings?: boolean;
+  hasHorn?: boolean;
+  autoRarityScore?: number;
   rarity: Rarity;
   cost: number;
   description: string;
+}
+
+export type CompanionElement = 'fire' | 'ice' | 'shadow' | 'wind' | 'dragon';
+
+export interface CompanionDef {
+  id: string;
+  name: string;
+  title: string;
+  element: CompanionElement;
+  rarity: Rarity;
+  tamingCostGold: number;
+  buffDescription: string;
+  buffType: 'attack_bonus' | 'speed_bonus' | 'xp_bonus' | 'regen' | 'gold_bonus';
+  buffValue: number;
+  description: string;
+  colorBody: string;
+  colorAccent: string;
+  size: number;
 }
 
 export type EnemyPolicy = 'chaser' | 'kiter' | 'charger' | 'shielded' | 'caster' | 'boss';
@@ -252,7 +284,7 @@ export interface EnemyInstance {
 export interface Landmark {
   id: string;
   name: string;
-  kind: 'castle' | 'village' | 'dungeon' | 'shrine' | 'camp' | 'harbor' | 'ruin' | 'citadel';
+  kind: 'castle' | 'village' | 'tavern' | 'dungeon' | 'shrine' | 'camp' | 'harbor' | 'ruin' | 'citadel';
   biome: BiomeId;
   tileX: number;
   tileY: number;
@@ -369,12 +401,25 @@ export interface QuestProgress {
 export interface NpcDef {
   id: string;
   name: string;
-  role: 'ruler' | 'merchant' | 'blacksmith' | 'commander' | 'stablemaster' | 'questgiver' | 'villager' | 'guard' | 'ferryman';
+  role:
+    | 'ruler'
+    | 'merchant'
+    | 'blacksmith'
+    | 'commander'
+    | 'stablemaster'
+    | 'questgiver'
+    | 'villager'
+    | 'guard'
+    | 'ferryman'
+    | 'innkeeper';
   landmarkId: string;
+  worldId?: GameWorldId;
   tileX: number;
   tileY: number;
   factionId: string;
   greeting: string;
+  canRest?: boolean;
+  restCost?: number;
   shopItems?: string[];
   questIds?: string[];
   colorCloak: string;
@@ -407,16 +452,133 @@ export type ActiveDrawer =
   | 'bestiary'
   | 'dialogue'
   | 'saveload'
-  | 'settings';
+  | 'party'
+  | 'settings'
+  | 'companions'
+  | 'store';
 
-export type GameWorldId = 'mortal' | 'inferno' | 'abyss' | 'celestial' | 'chaos';
+export interface PartyMember {
+  id: string;
+  name: string;
+  originClass: CharacterCustomization['originClass'];
+  level: number;
+  hp: number;
+  maxHp: number;
+  mana: number;
+  maxMana: number;
+  biomeId: BiomeId;
+  worldId: GameWorldId;
+  x: number;
+  y: number;
+  isLeader: boolean;
+  isCompanion?: boolean;
+  status: 'ready' | 'exploring' | 'combat' | 'resting' | 'traveling';
+}
+
+export interface PartyInvite {
+  partyId: string;
+  fromId: string;
+  fromName: string;
+  fromClass: CharacterCustomization['originClass'];
+  fromLevel: number;
+  targetKingdom: string;
+  timestamp: number;
+}
+
+export interface PartyRallyCoordination {
+  partyId: string;
+  leaderName: string;
+  targetKingdom: string;
+  targetWorldId: GameWorldId;
+  targetBiomeId: BiomeId;
+  targetX: number;
+  targetY: number;
+  initiatedAt: number;
+}
+
+export interface PartyState {
+  partyId: string;
+  leaderId: string;
+  leaderName: string;
+  members: PartyMember[];
+  activeRally?: PartyRallyCoordination | null;
+}
+
+export type TargetFps = 30 | 60 | 120;
+export type GameWorldId = 'mortal' | 'inferno' | 'abyss' | 'celestial' | 'chaos' | 'heaven';
 export type PlayerRole = 'player' | 'vip' | 'moderator' | 'admin';
+
+export type AgentRace = 'human' | 'rabbit' | 'devil' | 'shark';
+export type AgentBrainMode = 'grind' | 'pvp_hunt' | 'mentor';
+
+export interface WorldAgentState {
+  id: string;
+  name: string;
+  race: AgentRace;
+  brainMode: AgentBrainMode;
+  worldId: GameWorldId;
+  level: number;
+  xp: number;
+  hp: number;
+  maxHp: number;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  facing: number;
+  walkDist: number;
+  weaponId: string;
+  shieldId?: string;
+  tunicColor: string;
+  cloakColor: string;
+  hairColor: string;
+  attackCooldown: number;
+  attackProgress: number;
+  hitFlash: number;
+  reviveTimer: number;
+  guardOwnerId: string | null;
+  guardOwnerName: string | null;
+  speechBubble: string | null;
+  speechTimer: number;
+  kills: number;
+  combatState: 'roaming' | 'hunting' | 'fighting' | 'teaching' | 'guarding' | 'reviving';
+  createdBy: string;
+  updatedAt: string;
+}
+
+export interface EroraTargetInfo {
+  id: string;
+  name: string;
+  kind: 'player' | 'agent';
+  worldId: GameWorldId;
+  biomeName: string;
+  x: number;
+  y: number;
+  tileX: number;
+  tileY: number;
+  level: number;
+  hp: number;
+  maxHp: number;
+  distanceTiles: number;
+  race?: AgentRace;
+  brainMode?: AgentBrainMode;
+  guardOwnerName?: string | null;
+}
 
 export interface AscendedPlace {
   id: string;
   worldId: GameWorldId;
   name: string;
-  kind: 'sanctuary' | 'hunting_ground' | 'fortress' | 'ruin' | 'boss_lair';
+  kind:
+    | 'sanctuary'
+    | 'village'
+    | 'tavern'
+    | 'hunting_ground'
+    | 'fortress'
+    | 'ruin'
+    | 'boss_lair'
+    | 'owner_castle'
+    | 'pvp_arena';
   tileX: number;
   tileY: number;
   recommendedLevel: number;
@@ -476,6 +638,8 @@ export interface SaveSlotData {
   ownedMounts: string[];
   activeMountId: string | null;
   isMounted: boolean;
+  ownedCompanions: string[];
+  activeCompanionId: string | null;
   quests: QuestProgress[];
   discoveredLandmarks: string[];
   defeatedBosses: string[];
@@ -487,6 +651,33 @@ export interface SaveSlotData {
   armyFormation: ArmyFormation;
   timeOfDay: number; // 0..24
   killsTotal: number;
+  lastLoginDate?: string;
+  loginStreak?: number;
+  party?: PartyState;
+  unlockedSkills?: string[];
+  skillProgress?: Record<string, { current: number; completed: boolean; mastery: number }>;
+}
+
+export interface AccountVaultData {
+  ownerId?: string;
+  unlockedRaces: PlayerRace[];
+  activeRace: PlayerRace;
+  raceSpinsUsed: number;
+  ownedItemIds: string[];
+  ownedMounts: string[];
+  activeMountId: string | null;
+  ownedCompanions: string[];
+  activeCompanionId: string | null;
+  unlockedAbilities: string[];
+  unlockedSkills: string[];
+  skillProgress: Record<string, { current: number; completed: boolean; mastery: number }>;
+  unlockedWorlds: GameWorldId[];
+  defeatedBosses: string[];
+  highestLevel: number;
+  gold: number;
+  skillPoints: number;
+  attributes: PlayerAttributes;
+  updatedAtIso: string;
 }
 
 export interface HudSnapshot {
@@ -502,6 +693,7 @@ export interface HudSnapshot {
   level: number;
   maxLevelCap: number;
   gold: number;
+  skillPoints: number;
   biomeId: BiomeId;
   regionName: string;
   currentWorldId: GameWorldId;
@@ -552,6 +744,56 @@ export interface HudSnapshot {
   activeServerPlayers?: number;
   activePermissions?: string[];
   roleBadge?: PlayerRole;
+  targetFps: TargetFps;
+  measuredFps: number;
+  dailyRewardAvailable: boolean;
+  loginStreak: number;
+  party: PartyState | null;
+  pendingPartyInvites: PartyInvite[];
+  activePartyRally: PartyRallyCoordination | null;
+  eroraActive: boolean;
+  eroraTargets: EroraTargetInfo[];
+  activeGuardName: string | null;
+  activeGuardRace: AgentRace | null;
+  activeGuardHp: number;
+  activeGuardMaxHp: number;
+  playerRace: PlayerRace;
+  raceSkillCooldowns: [number, number, number];
+  raceSkillMaxCooldowns: [number, number, number];
+  sharkHoldingName: string | null;
+  sharkGrabRemaining: number;
+  raceActiveTimers: {
+    lightningRain: number;
+    rabbitShock: number;
+    deathHole: number;
+  };
+  ownedCompanions: string[];
+  activeCompanionId: string | null;
+  activeCompanionName: string | null;
+  activeCompanionBuffDesc: string | null;
+  ownerSkillCooldowns?: [number, number, number];
+  ownerSkillMaxCooldowns?: [number, number, number];
+  justiceHoldingName?: string | null;
+  justiceGrabRemaining?: number;
+  devilGiantActive?: boolean;
+  devilGiantRemaining?: number;
+  devilGiantRoarCooldown?: number;
+  ownerKillBanner?: {
+    id: number;
+    style: 'scary' | 'nuke';
+    title: string;
+    subtitle: string;
+    stats?: { enemies: number; bots: number; players: number };
+  } | null;
+  isHeavenWorld?: boolean;
+  isSittingOnThrone?: boolean;
+  heavenCastleWelcomed?: boolean;
+  heavenInvasionCountdown?: number;
+  heavenInvasionState?: 'peace' | 'active' | 'devils_won';
+  heavenDevilsAlive?: number;
+  heavenGuardsAlive?: number;
+  heavenInvasionTimeLeft?: number;
+  heavenOneTimeZReady?: boolean;
 }
 
 export type ServerAccessMode = 'public' | 'password' | 'private';
@@ -595,6 +837,9 @@ export interface RealmServerPlayer {
   kills?: number;
   deaths?: number;
   roleBadge?: PlayerRole;
+  hasVoidPurpleAura?: boolean;
+  isDevilGiant?: boolean;
+  isSittingOnThrone?: boolean;
 }
 
 export interface PvpHitEvent {
@@ -611,6 +856,7 @@ export interface PvpHitEvent {
   knockX: number;
   knockY: number;
   element: string;
+  ownerExecution?: boolean;
 }
 
 export interface PvpKillfeedEntry {
@@ -690,6 +936,7 @@ export interface PlayerAdminGrants {
   role: PlayerRole;
   permissions: string[];
   playBlocked: boolean;
+  assignedRace?: PlayerRace | null;
   updatedBy: string;
 }
 

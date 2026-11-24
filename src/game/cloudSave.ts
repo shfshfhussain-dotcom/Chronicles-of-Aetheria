@@ -1,6 +1,7 @@
 import { signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   DocumentReference,
   getDoc,
@@ -10,16 +11,18 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
 } from 'firebase/firestore';
 import {
   isValidCloudSlotId,
+  sanitizeAccountVault,
   sanitizeHeroCustomization,
   sanitizeSaveForCloud,
 } from './cloudSyncLogic';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
-import { CharacterCustomization, SaveSlotData } from './types';
+import { AccountVaultData, CharacterCustomization, SaveSlotData } from './types';
 
 const ensuredUsers = new Set<string>();
 const ensuringUserPromises = new Map<string, Promise<void>>();
@@ -149,6 +152,9 @@ export async function saveCloudHeroProfile(
     cloakColor: clean.cloakColor,
     originClass: clean.originClass,
     hideHelmet: Boolean(clean.hideHelmet),
+    race: clean.race || 'human',
+    unlockedRaces: clean.unlockedRaces || [],
+    raceSpinsUsed: clean.raceSpinsUsed || 0,
   };
 
   await withDocLock(path, async () => {
@@ -198,23 +204,38 @@ export async function loadCloudHeroProfile(user: User): Promise<CharacterCustomi
   }
 }
 
-function docToSaveSlotData(raw: Record<string, unknown>): SaveSlotData {
-  const {
-    ownerId: _ownerId,
-    createdAt: _createdAt,
-    updatedAt: _updatedAt,
-    ...rest
-  } = raw;
-  return rest as unknown as SaveSlotData;
-}
-
-async function writeCloudSlotNow(user: User, save: SaveSlotData): Promise<void> {
+export async function saveCloudAccountVault(
+  user: User,
+  vault: AccountVaultData
+): Promise<AccountVaultData> {
+  if (!user || !auth.currentUser || auth.currentUser.uid !== user.uid) {
+    return sanitizeAccountVault(vault, user?.uid || 'local');
+  }
   await ensureUserAccountDoc(user);
-  const slotId = isValidCloudSlotId(save.slotId) ? save.slotId : 'autosave';
-  const path = `users/${user.uid}/saves/${slotId}`;
-  const ref = doc(db, 'users', user.uid, 'saves', slotId);
-  const payload = sanitizeSaveForCloud({ ...save, slotId }, user.uid);
-  const { ownerId: _o, slotId: _s, ...mutableFields } = payload;
+  const clean = sanitizeAccountVault(vault, user.uid);
+  const path = `users/${user.uid}/profile/vault`;
+  const ref = doc(db, 'users', user.uid, 'profile', 'vault');
+
+  const mutableFields = {
+    unlockedRaces: clean.unlockedRaces,
+    activeRace: clean.activeRace,
+    raceSpinsUsed: clean.raceSpinsUsed,
+    ownedItemIds: clean.ownedItemIds,
+    ownedMounts: clean.ownedMounts,
+    activeMountId: clean.activeMountId,
+    ownedCompanions: clean.ownedCompanions,
+    activeCompanionId: clean.activeCompanionId,
+    unlockedAbilities: clean.unlockedAbilities,
+    unlockedSkills: clean.unlockedSkills,
+    skillProgress: clean.skillProgress,
+    unlockedWorlds: clean.unlockedWorlds,
+    defeatedBosses: clean.defeatedBosses,
+    highestLevel: clean.highestLevel,
+    gold: clean.gold,
+    skillPoints: clean.skillPoints,
+    attributes: clean.attributes,
+    updatedAtIso: clean.updatedAtIso,
+  };
 
   await withDocLock(path, async () => {
     try {
@@ -222,7 +243,8 @@ async function writeCloudSlotNow(user: User, save: SaveSlotData): Promise<void> 
       if (!exists) {
         try {
           await setDoc(ref, {
-            ...payload,
+            ownerId: user.uid,
+            ...mutableFields,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -242,6 +264,62 @@ async function writeCloudSlotNow(user: User, save: SaveSlotData): Promise<void> 
       }
       knownDocs.add(path);
     } catch (error) {
+      knownDocs.delete(path);
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  });
+  return clean;
+}
+
+export async function loadCloudAccountVault(user: User): Promise<AccountVaultData | null> {
+  const path = `users/${user.uid}/profile/vault`;
+  const ref = doc(db, 'users', user.uid, 'profile', 'vault');
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    knownDocs.add(path);
+    const data = snap.data() as Partial<AccountVaultData>;
+    return sanitizeAccountVault(data, user.uid);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+function docToSaveSlotData(raw: Record<string, unknown>): SaveSlotData {
+  const {
+    ownerId: _ownerId,
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    ...rest
+  } = raw;
+  return rest as unknown as SaveSlotData;
+}
+
+async function writeCloudSlotNow(user: User, save: SaveSlotData): Promise<void> {
+  await ensureUserAccountDoc(user);
+  const slotId = isValidCloudSlotId(save.slotId) ? save.slotId : 'autosave';
+  const path = `users/${user.uid}/saves/${slotId}`;
+  const ref = doc(db, 'users', user.uid, 'saves', slotId);
+  const payload = sanitizeSaveForCloud({ ...save, slotId }, user.uid);
+
+  await withDocLock(path, async () => {
+    if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
+    try {
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref).catch(() => null));
+      const existingData = snap && snap.exists() ? snap.data() : null;
+      const existingCreatedAt =
+        existingData && existingData.createdAt instanceof Timestamp
+          ? existingData.createdAt
+          : serverTimestamp();
+
+      await setDoc(ref, {
+        ...payload,
+        createdAt: existingCreatedAt,
+        updatedAt: serverTimestamp(),
+      });
+      knownDocs.add(path);
+    } catch (error) {
+      knownDocs.delete(path);
       handleFirestoreError(error, OperationType.WRITE, path);
     }
   });

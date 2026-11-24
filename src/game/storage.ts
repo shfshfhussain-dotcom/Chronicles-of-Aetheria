@@ -1,8 +1,10 @@
-import { SaveSlotData } from './types';
+import { sanitizeAccountVault } from './cloudSyncLogic';
+import { AccountVaultData, SaveSlotData } from './types';
 
 const DB_NAME = 'aetheria_chronicles_db';
 const STORE_NAME = 'saves';
 const LS_PREFIX = 'aetheria_save_';
+const LS_VAULT_PREFIX = 'aetheria_account_vault_';
 
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -117,4 +119,27 @@ export async function deleteSaveSlot(slotId: string): Promise<void> {
       resolve();
     }
   });
+}
+
+export function saveLocalAccountVault(vault: AccountVaultData, scopeKey = 'local'): AccountVaultData {
+  const clean = sanitizeAccountVault(vault, scopeKey);
+  try {
+    localStorage.setItem(LS_VAULT_PREFIX + scopeKey, JSON.stringify(clean));
+    localStorage.setItem(LS_VAULT_PREFIX + 'latest', JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
+export function loadLocalAccountVault(scopeKey = 'local'): AccountVaultData | null {
+  try {
+    const raw =
+      localStorage.getItem(LS_VAULT_PREFIX + scopeKey) ||
+      localStorage.getItem(LS_VAULT_PREFIX + 'latest');
+    if (!raw) return null;
+    return sanitizeAccountVault(JSON.parse(raw) as Partial<AccountVaultData>, scopeKey);
+  } catch {
+    return null;
+  }
 }

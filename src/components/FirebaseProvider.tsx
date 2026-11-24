@@ -1,20 +1,41 @@
 import React, { Component, createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
+  DEFAULT_SYSTEM_CONFIG,
+  isVerifiedSuperAdmin,
+  subscribeMyAdminGrants,
+  subscribeSystemConfig,
+  subscribeSystemUpdates,
+} from '../game/adminService';
+import {
   ensureUserAccountDoc,
+  loadCloudAccountVault,
   loadCloudHeroProfile,
   loadCloudSaveSlots,
+  saveCloudAccountVault,
   saveCloudHeroProfile,
   saveCloudSlot,
   signInWithGoogleAccount,
   signOutGoogleAccount,
   subscribeCloudSaveSlots,
 } from '../game/cloudSave';
-import { pickPrimaryAccountChronicle } from '../game/cloudSyncLogic';
+import {
+  extractAccountVaultFromSave,
+  hydrateSaveWithAccountVault,
+  mergeAccountVaults,
+  pickPrimaryAccountChronicle,
+} from '../game/cloudSyncLogic';
 import { auth } from '../game/firebase';
 import { saveHeroProfile } from '../game/serverClient';
-import { saveGameSlot } from '../game/storage';
-import { CharacterCustomization, SaveSlotData } from '../game/types';
+import { loadLocalAccountVault, saveGameSlot, saveLocalAccountVault } from '../game/storage';
+import {
+  AccountVaultData,
+  CharacterCustomization,
+  PlayerAdminGrants,
+  SaveSlotData,
+  SystemConfig,
+  SystemUpdateEntry,
+} from '../game/types';
 
 interface FirebaseContextValue {
   user: User | null;
@@ -25,10 +46,16 @@ interface FirebaseContextValue {
   lastCloudSyncAt: string | null;
   cloudSaves: SaveSlotData[];
   cloudHeroProfile: CharacterCustomization | null;
+  accountVault: AccountVaultData | null;
+  isSuperAdmin: boolean;
+  systemConfig: SystemConfig;
+  systemUpdates: SystemUpdateEntry[];
+  myAdminGrants: PlayerAdminGrants | null;
   signInWithGoogle: () => Promise<User | null>;
   signOutGoogle: () => Promise<void>;
   syncSlotToCloud: (save: SaveSlotData, immediate?: boolean) => Promise<void>;
   syncHeroToCloud: (custom: CharacterCustomization) => Promise<void>;
+  syncVaultToCloud: (vault: AccountVaultData) => Promise<void>;
   refreshCloudData: () => Promise<{ saves: SaveSlotData[]; hero: CharacterCustomization | null }>;
   clearCloudError: () => void;
 }
@@ -99,6 +126,12 @@ export const FirebaseProvider: React.FC<{
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
   const [cloudSaves, setCloudSaves] = useState<SaveSlotData[]>([]);
   const [cloudHeroProfile, setCloudHeroProfile] = useState<CharacterCustomization | null>(null);
+  const [accountVault, setAccountVault] = useState<AccountVaultData | null>(() => loadLocalAccountVault('local'));
+  const [systemConfig, setSystemConfig] = useState<SystemConfig>(DEFAULT_SYSTEM_CONFIG);
+  const [systemUpdates, setSystemUpdates] = useState<SystemUpdateEntry[]>([]);
+  const [myAdminGrants, setMyAdminGrants] = useState<PlayerAdminGrants | null>(null);
+
+  const isSuperAdmin = isVerifiedSuperAdmin(user);
 
   const hydrateFromCloud = useCallback(
     async (activeUser: User) => {
@@ -106,27 +139,47 @@ export const FirebaseProvider: React.FC<{
       setCloudError(null);
       try {
         await ensureUserAccountDoc(activeUser);
-        const [saves, hero] = await Promise.all([
+        const [saves, hero, cloudVault] = await Promise.all([
           loadCloudSaveSlots(activeUser),
           loadCloudHeroProfile(activeUser),
+          loadCloudAccountVault(activeUser).catch(() => null),
         ]);
 
-        // Persist fetched cloud saves into local cache so Continue / Slots reflect account immediately
+        const localVault = loadLocalAccountVault(activeUser.uid);
+        let mergedVault = cloudVault && localVault
+          ? mergeAccountVaults(cloudVault, localVault, activeUser.uid)
+          : cloudVault || localVault || null;
+
         for (const sv of saves) {
+          mergedVault = extractAccountVaultFromSave(sv, mergedVault, activeUser.uid);
+        }
+
+        const hydratedSaves = mergedVault
+          ? saves.map((sv) => hydrateSaveWithAccountVault(sv, mergedVault!))
+          : saves;
+
+        // Persist fetched cloud saves into local cache so Continue / Slots reflect account immediately
+        for (const sv of hydratedSaves) {
           await saveGameSlot(sv);
         }
 
-        const primary = pickPrimaryAccountChronicle(saves);
+        if (mergedVault) {
+          saveLocalAccountVault(mergedVault, activeUser.uid);
+          setAccountVault(mergedVault);
+          void saveCloudAccountVault(activeUser, mergedVault).catch(() => undefined);
+        }
+
+        const primary = pickPrimaryAccountChronicle(hydratedSaves);
         const resolvedHero = hero || primary?.customization || null;
         if (resolvedHero) {
           saveHeroProfile(resolvedHero);
         }
 
-        setCloudSaves(saves);
+        setCloudSaves(hydratedSaves);
         setCloudHeroProfile(resolvedHero);
         setLastCloudSyncAt(new Date().toISOString());
-        onAccountLoaded?.(saves, resolvedHero);
-        return { saves, hero: resolvedHero };
+        onAccountLoaded?.(hydratedSaves, resolvedHero);
+        return { saves: hydratedSaves, hero: resolvedHero };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to sync Google Cloud Chronicle.';
         setCloudError(msg);
@@ -139,12 +192,26 @@ export const FirebaseProvider: React.FC<{
   );
 
   useEffect(() => {
+    const unsubConfig = subscribeSystemConfig(setSystemConfig);
+    const unsubUpdates = subscribeSystemUpdates(setSystemUpdates);
+    return () => {
+      unsubConfig();
+      unsubUpdates();
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     let unsubSaves: (() => void) | null = null;
+    let unsubGrants: (() => void) | null = null;
     const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
       if (unsubSaves) {
         unsubSaves();
         unsubSaves = null;
+      }
+      if (unsubGrants) {
+        unsubGrants();
+        unsubGrants = null;
       }
       setUser(nextUser);
       setAuthReady(true);
@@ -152,6 +219,7 @@ export const FirebaseProvider: React.FC<{
       if (!nextUser) {
         setCloudSaves([]);
         setCloudHeroProfile(null);
+        setMyAdminGrants(null);
         return;
       }
 
@@ -167,6 +235,9 @@ export const FirebaseProvider: React.FC<{
           }
           onAccountLoaded?.(liveSaves, nextHero);
         });
+        unsubGrants = subscribeMyAdminGrants(nextUser, (grants) => {
+          setMyAdminGrants(grants);
+        });
       });
     });
 
@@ -174,6 +245,7 @@ export const FirebaseProvider: React.FC<{
       cancelled = true;
       unsubAuth();
       if (unsubSaves) unsubSaves();
+      if (unsubGrants) unsubGrants();
     };
   }, [hydrateFromCloud, onAccountLoaded]);
 
@@ -200,6 +272,8 @@ export const FirebaseProvider: React.FC<{
       await signOutGoogleAccount();
       setCloudSaves([]);
       setCloudHeroProfile(null);
+      setMyAdminGrants(null);
+      setAccountVault(loadLocalAccountVault('local'));
       setLastCloudSyncAt(null);
     } catch (err) {
       setCloudError(err instanceof Error ? err.message : 'Sign-out failed.');
@@ -241,6 +315,23 @@ export const FirebaseProvider: React.FC<{
     [user]
   );
 
+  const syncVaultToCloud = useCallback(
+    async (vault: AccountVaultData): Promise<void> => {
+      const scope = user?.uid || 'local';
+      const localClean = saveLocalAccountVault(vault, scope);
+      setAccountVault(localClean);
+      if (!user) return;
+      try {
+        const saved = await saveCloudAccountVault(user, localClean);
+        setAccountVault(saved);
+        setLastCloudSyncAt(new Date().toISOString());
+      } catch (err) {
+        setCloudError(err instanceof Error ? err.message : 'Account vault sync failed.');
+      }
+    },
+    [user]
+  );
+
   const refreshCloudData = useCallback(async () => {
     if (!user) return { saves: [], hero: null };
     return hydrateFromCloud(user);
@@ -257,10 +348,16 @@ export const FirebaseProvider: React.FC<{
         lastCloudSyncAt,
         cloudSaves,
         cloudHeroProfile,
+        accountVault,
+        isSuperAdmin,
+        systemConfig,
+        systemUpdates,
+        myAdminGrants,
         signInWithGoogle,
         signOutGoogle,
         syncSlotToCloud,
         syncHeroToCloud,
+        syncVaultToCloud,
         refreshCloudData,
         clearCloudError: () => setCloudError(null),
       }}

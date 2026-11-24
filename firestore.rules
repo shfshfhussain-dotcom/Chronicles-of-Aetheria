@@ -76,16 +76,19 @@ service cloud.firestore {
           'tunicColor',
           'cloakColor',
           'originClass',
-          'hideHelmet'
+          'hideHelmet',
+          'race',
+          'unlockedRaces',
+          'raceSpinsUsed'
         ])
         && c.name is string
         && c.name.size() >= 1
         && c.name.size() <= 18
         && c.gender in ['male', 'female']
-        && c.hairStyle is int
+        && c.hairStyle is number
         && c.hairStyle >= 0
         && c.hairStyle <= 3
-        && c.faceStyle is int
+        && c.faceStyle is number
         && c.faceStyle >= 0
         && c.faceStyle <= 2
         && c.hairColor is string
@@ -101,7 +104,10 @@ service cloud.firestore {
         && c.cloakColor.size() >= 4
         && c.cloakColor.size() <= 16
         && c.originClass in ['knight', 'ranger', 'arcanist', 'reaver']
-        && (!('hideHelmet' in c) || c.hideHelmet is bool);
+        && (!('hideHelmet' in c) || c.hideHelmet is bool)
+        && (!('race' in c) || c.race in ['human', 'rabbit', 'devil', 'shark'])
+        && (!('unlockedRaces' in c) || (c.unlockedRaces is list && c.unlockedRaces.size() <= 4 && (c.unlockedRaces.size() == 0 || c.unlockedRaces[0] is string)))
+        && (!('raceSpinsUsed' in c) || (c.raceSpinsUsed is number && c.raceSpinsUsed >= 0 && c.raceSpinsUsed <= 1000));
     }
 
     function isValidHeroProfile(data) {
@@ -132,6 +138,9 @@ service cloud.firestore {
           'cloakColor',
           'originClass',
           'hideHelmet',
+          'race',
+          'unlockedRaces',
+          'raceSpinsUsed',
           'createdAt',
           'updatedAt'
         ])
@@ -141,10 +150,10 @@ service cloud.firestore {
         && data.name.size() >= 1
         && data.name.size() <= 18
         && data.gender in ['male', 'female']
-        && data.hairStyle is int
+        && data.hairStyle is number
         && data.hairStyle >= 0
         && data.hairStyle <= 3
-        && data.faceStyle is int
+        && data.faceStyle is number
         && data.faceStyle >= 0
         && data.faceStyle <= 2
         && data.hairColor is string
@@ -161,6 +170,9 @@ service cloud.firestore {
         && data.cloakColor.size() <= 16
         && data.originClass in ['knight', 'ranger', 'arcanist', 'reaver']
         && data.hideHelmet is bool
+        && (!('race' in data) || data.race in ['human', 'rabbit', 'devil', 'shark'])
+        && (!('unlockedRaces' in data) || (data.unlockedRaces is list && data.unlockedRaces.size() <= 4 && (data.unlockedRaces.size() == 0 || data.unlockedRaces[0] is string)))
+        && (!('raceSpinsUsed' in data) || (data.raceSpinsUsed is number && data.raceSpinsUsed >= 0 && data.raceSpinsUsed <= 1000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -169,10 +181,10 @@ service cloud.firestore {
       return attrs is map
         && attrs.keys().hasAll(['strength', 'agility', 'intelligence', 'vitality'])
         && attrs.keys().hasOnly(['strength', 'agility', 'intelligence', 'vitality'])
-        && attrs.strength is int && attrs.strength >= 1 && attrs.strength <= 9999
-        && attrs.agility is int && attrs.agility >= 1 && attrs.agility <= 9999
-        && attrs.intelligence is int && attrs.intelligence >= 1 && attrs.intelligence <= 9999
-        && attrs.vitality is int && attrs.vitality >= 1 && attrs.vitality <= 9999;
+        && attrs.strength is number && attrs.strength >= 1 && attrs.strength <= 9999
+        && attrs.agility is number && attrs.agility >= 1 && attrs.agility <= 9999
+        && attrs.intelligence is number && attrs.intelligence >= 1 && attrs.intelligence <= 9999
+        && attrs.vitality is number && attrs.vitality >= 1 && attrs.vitality <= 9999;
     }
 
     function isValidKingdom(k) {
@@ -210,7 +222,7 @@ service cloud.firestore {
         && k.stone is number && k.stone >= 0
         && k.iron is number && k.iron >= 0
         && k.food is number && k.food >= 0
-        && k.population is int && k.population >= 0
+        && k.population is number && k.population >= 0
         && k.happiness is number && k.happiness >= 0 && k.happiness <= 100
         && k.security is number && k.security >= 0 && k.security <= 100
         && k.buildings is list && k.buildings.size() <= 32
@@ -287,6 +299,8 @@ service cloud.firestore {
           'equippedAbilities',
           'ownedMounts',
           'activeMountId',
+          'ownedCompanions',
+          'activeCompanionId',
           'isMounted',
           'quests',
           'discoveredLandmarks',
@@ -299,6 +313,14 @@ service cloud.firestore {
           'armyFormation',
           'timeOfDay',
           'killsTotal',
+          'lastLoginDate',
+          'loginStreak',
+          'party',
+          'grimoire',
+          'unlockedSkills',
+          'skillProgress',
+          'skillMasteries',
+          'booksXP',
           'createdAt',
           'updatedAt'
         ])
@@ -310,9 +332,9 @@ service cloud.firestore {
         && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
         && data.playTimeSec is number && data.playTimeSec >= 0
         && isValidHeroCustomization(data.customization)
-        && data.level is int && data.level >= 1 && data.level <= 800
+        && data.level is number && data.level >= 1 && data.level <= 800
         && data.xp is number && data.xp >= 0
-        && data.skillPoints is int && data.skillPoints >= 0 && data.skillPoints <= 5000
+        && data.skillPoints is number && data.skillPoints >= 0 && data.skillPoints <= 50000
         && isValidAttributes(data.attributes)
         && data.hp is number && data.hp >= 0
         && data.stamina is number && data.stamina >= 0
@@ -320,20 +342,22 @@ service cloud.firestore {
         && data.gold is number && data.gold >= 0
         && data.x is number && data.y is number
         && (data.currentDungeonId == null || (data.currentDungeonId is string && data.currentDungeonId.size() <= 64))
-        && data.currentWorldId in ['mortal', 'inferno', 'abyss', 'celestial', 'chaos']
+        && data.currentWorldId in ['mortal', 'inferno', 'abyss', 'celestial', 'chaos', 'heaven']
         && data.unlockedWorlds is list && data.unlockedWorlds.size() >= 1 && data.unlockedWorlds.size() <= 6
         && data.unlockedWorlds[0] is string
-        && data.appliedGrantSeq is int && data.appliedGrantSeq >= 0
+        && data.appliedGrantSeq is number && data.appliedGrantSeq >= 0
         && data.inventory is list && data.inventory.size() <= 200
         && (data.inventory.size() == 0 || data.inventory[0] is map)
         && data.equipment is map && data.equipment.size() <= 11
-        && data.unlockedAbilities is list && data.unlockedAbilities.size() <= 32
+        && data.unlockedAbilities is list && data.unlockedAbilities.size() <= 64
         && (data.unlockedAbilities.size() == 0 || data.unlockedAbilities[0] is string)
         && data.equippedAbilities is list && data.equippedAbilities.size() == 4
         && data.equippedAbilities[0] is string
-        && data.ownedMounts is list && data.ownedMounts.size() <= 20
+        && data.ownedMounts is list && data.ownedMounts.size() <= 60
         && (data.ownedMounts.size() == 0 || data.ownedMounts[0] is string)
         && (data.activeMountId == null || (data.activeMountId is string && data.activeMountId.size() <= 64))
+        && (!('ownedCompanions' in data) || (data.ownedCompanions is list && data.ownedCompanions.size() <= 30 && (data.ownedCompanions.size() == 0 || data.ownedCompanions[0] is string)))
+        && (!('activeCompanionId' in data) || data.activeCompanionId == null || (data.activeCompanionId is string && data.activeCompanionId.size() <= 64))
         && data.isMounted is bool
         && data.quests is list && data.quests.size() <= 100
         && (data.quests.size() == 0 || data.quests[0] is map)
@@ -351,7 +375,92 @@ service cloud.firestore {
         && (data.army.size() == 0 || data.army[0] is map)
         && data.armyFormation in ['infantry_line', 'shield_wall', 'archer_line', 'cavalry_wedge', 'surround']
         && data.timeOfDay is number && data.timeOfDay >= 0 && data.timeOfDay <= 24
-        && data.killsTotal is int && data.killsTotal >= 0
+        && data.killsTotal is number && data.killsTotal >= 0
+        && (!('lastLoginDate' in data) || (data.lastLoginDate is string && data.lastLoginDate.size() <= 40))
+        && (!('loginStreak' in data) || (data.loginStreak is number && data.loginStreak >= 0 && data.loginStreak <= 10000))
+        && (!('party' in data) || data.party is map)
+        && (!('grimoire' in data) || data.grimoire is map)
+        && (!('unlockedSkills' in data) || (data.unlockedSkills is list && data.unlockedSkills.size() <= 60))
+        && (!('skillProgress' in data) || (data.skillProgress is map && data.skillProgress.size() <= 60))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountVault(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'unlockedRaces',
+          'activeRace',
+          'raceSpinsUsed',
+          'ownedItemIds',
+          'ownedMounts',
+          'activeMountId',
+          'ownedCompanions',
+          'activeCompanionId',
+          'unlockedAbilities',
+          'unlockedSkills',
+          'skillProgress',
+          'unlockedWorlds',
+          'defeatedBosses',
+          'highestLevel',
+          'gold',
+          'skillPoints',
+          'attributes',
+          'updatedAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'unlockedRaces',
+          'activeRace',
+          'raceSpinsUsed',
+          'ownedItemIds',
+          'ownedMounts',
+          'activeMountId',
+          'ownedCompanions',
+          'activeCompanionId',
+          'unlockedAbilities',
+          'unlockedSkills',
+          'skillProgress',
+          'unlockedWorlds',
+          'defeatedBosses',
+          'highestLevel',
+          'gold',
+          'skillPoints',
+          'attributes',
+          'updatedAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.unlockedRaces is list && data.unlockedRaces.size() <= 4
+        && (data.unlockedRaces.size() == 0 || data.unlockedRaces[0] is string)
+        && data.activeRace in ['human', 'rabbit', 'devil', 'shark']
+        && data.raceSpinsUsed is number && data.raceSpinsUsed >= 0 && data.raceSpinsUsed <= 1000
+        && data.ownedItemIds is list && data.ownedItemIds.size() <= 300
+        && (data.ownedItemIds.size() == 0 || data.ownedItemIds[0] is string)
+        && data.ownedMounts is list && data.ownedMounts.size() <= 60
+        && (data.ownedMounts.size() == 0 || data.ownedMounts[0] is string)
+        && (data.activeMountId == null || (data.activeMountId is string && data.activeMountId.size() <= 64))
+        && data.ownedCompanions is list && data.ownedCompanions.size() <= 30
+        && (data.ownedCompanions.size() == 0 || data.ownedCompanions[0] is string)
+        && (data.activeCompanionId == null || (data.activeCompanionId is string && data.activeCompanionId.size() <= 64))
+        && data.unlockedAbilities is list && data.unlockedAbilities.size() <= 64
+        && (data.unlockedAbilities.size() == 0 || data.unlockedAbilities[0] is string)
+        && data.unlockedSkills is list && data.unlockedSkills.size() <= 60
+        && (data.unlockedSkills.size() == 0 || data.unlockedSkills[0] is string)
+        && data.skillProgress is map && data.skillProgress.size() <= 60
+        && data.unlockedWorlds is list && data.unlockedWorlds.size() >= 1 && data.unlockedWorlds.size() <= 6
+        && data.unlockedWorlds[0] is string
+        && data.defeatedBosses is list && data.defeatedBosses.size() <= 36
+        && (data.defeatedBosses.size() == 0 || data.defeatedBosses[0] is string)
+        && data.highestLevel is number && data.highestLevel >= 1 && data.highestLevel <= 800
+        && data.gold is number && data.gold >= 0
+        && data.skillPoints is number && data.skillPoints >= 0 && data.skillPoints <= 50000
+        && isValidAttributes(data.attributes)
+        && data.updatedAtIso is string && data.updatedAtIso.size() >= 10 && data.updatedAtIso.size() <= 40
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -381,6 +490,7 @@ service cloud.firestore {
           'role',
           'permissions',
           'playBlocked',
+          'assignedRace',
           'updatedBy',
           'createdAt',
           'updatedAt'
@@ -397,6 +507,7 @@ service cloud.firestore {
         && data.permissions is list && data.permissions.size() <= 24
         && (data.permissions.size() == 0 || data.permissions[0] is string)
         && data.playBlocked is bool
+        && (!('assignedRace' in data) || data.assignedRace == null || data.assignedRace in ['human', 'rabbit', 'devil', 'shark'])
         && data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 160
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -491,7 +602,8 @@ service cloud.firestore {
     }
 
     match /system_updates/{updateId} {
-      allow read: if isValidId(updateId);
+      allow get: if isValidId(updateId);
+      allow list: if true;
       allow create: if isValidId(updateId)
         && isAdmin()
         && isValidSystemUpdateEntry(incoming(), updateId)
@@ -560,6 +672,7 @@ service cloud.firestore {
             'role',
             'permissions',
             'playBlocked',
+            'assignedRace',
             'updatedBy',
             'updatedAt'
           ]);
@@ -573,42 +686,75 @@ service cloud.firestore {
       match /profile/{profileId} {
         allow get: if isValidId(userId)
           && isValidId(profileId)
-          && profileId == 'hero'
+          && (profileId == 'hero' || profileId == 'vault')
           && (isOwner(userId) || isAdmin());
         allow list: if false;
 
         allow create: if isValidId(userId)
           && isValidId(profileId)
-          && profileId == 'hero'
           && isOwner(userId)
           && isVerified()
-          && isValidHeroProfile(incoming())
-          && exists(/databases/$(database)/documents/users/$(userId))
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
+          && incoming().updatedAt == request.time
+          && (
+            (profileId == 'hero' && isValidHeroProfile(incoming()))
+            || (profileId == 'vault' && isValidAccountVault(incoming()))
+          );
 
         allow update: if isValidId(userId)
           && isValidId(profileId)
-          && profileId == 'hero'
           && isOwner(userId)
           && isVerified()
-          && isValidHeroProfile(incoming())
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name',
-            'gender',
-            'hairStyle',
-            'hairColor',
-            'skinColor',
-            'faceStyle',
-            'tunicColor',
-            'cloakColor',
-            'originClass',
-            'hideHelmet',
-            'updatedAt'
-          ]);
+          && (
+            (
+              profileId == 'hero'
+              && isValidHeroProfile(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name',
+                'gender',
+                'hairStyle',
+                'hairColor',
+                'skinColor',
+                'faceStyle',
+                'tunicColor',
+                'cloakColor',
+                'originClass',
+                'hideHelmet',
+                'race',
+                'unlockedRaces',
+                'raceSpinsUsed',
+                'updatedAt'
+              ])
+            )
+            || (
+              profileId == 'vault'
+              && isValidAccountVault(incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'unlockedRaces',
+                'activeRace',
+                'raceSpinsUsed',
+                'ownedItemIds',
+                'ownedMounts',
+                'activeMountId',
+                'ownedCompanions',
+                'activeCompanionId',
+                'unlockedAbilities',
+                'unlockedSkills',
+                'skillProgress',
+                'unlockedWorlds',
+                'defeatedBosses',
+                'highestLevel',
+                'gold',
+                'skillPoints',
+                'attributes',
+                'updatedAtIso',
+                'updatedAt'
+              ])
+            )
+          );
 
         allow delete: if false;
       }
@@ -629,7 +775,6 @@ service cloud.firestore {
           && isOwner(userId)
           && isVerified()
           && isValidCloudSaveSlot(incoming(), slotId)
-          && exists(/databases/$(database)/documents/users/$(userId))
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
 
@@ -639,11 +784,11 @@ service cloud.firestore {
           && isOwner(userId)
           && isVerified()
           && isValidCloudSaveSlot(incoming(), slotId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().slotId == existing().slotId
-          && incoming().createdAt == existing().createdAt
+          && (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
+          && (!('slotId' in existing()) || incoming().slotId == existing().slotId)
+          && (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt || incoming().createdAt == request.time)
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
+          && incoming().diff(existing()).addedKeys().hasOnly([
             'savedAt',
             'label',
             'playTimeSec',
@@ -668,6 +813,8 @@ service cloud.firestore {
             'equippedAbilities',
             'ownedMounts',
             'activeMountId',
+            'ownedCompanions',
+            'activeCompanionId',
             'isMounted',
             'quests',
             'discoveredLandmarks',
@@ -680,6 +827,65 @@ service cloud.firestore {
             'armyFormation',
             'timeOfDay',
             'killsTotal',
+            'lastLoginDate',
+            'loginStreak',
+            'party',
+            'grimoire',
+            'unlockedSkills',
+            'skillProgress',
+            'skillMasteries',
+            'booksXP',
+            'createdAt',
+            'updatedAt'
+          ])
+          && incoming().diff(existing()).changedKeys().hasOnly([
+            'savedAt',
+            'label',
+            'playTimeSec',
+            'customization',
+            'level',
+            'xp',
+            'skillPoints',
+            'attributes',
+            'hp',
+            'stamina',
+            'mana',
+            'gold',
+            'x',
+            'y',
+            'currentDungeonId',
+            'currentWorldId',
+            'unlockedWorlds',
+            'appliedGrantSeq',
+            'inventory',
+            'equipment',
+            'unlockedAbilities',
+            'equippedAbilities',
+            'ownedMounts',
+            'activeMountId',
+            'ownedCompanions',
+            'activeCompanionId',
+            'isMounted',
+            'quests',
+            'discoveredLandmarks',
+            'defeatedBosses',
+            'exploredChunks',
+            'openedFeatures',
+            'factionRep',
+            'kingdom',
+            'army',
+            'armyFormation',
+            'timeOfDay',
+            'killsTotal',
+            'lastLoginDate',
+            'loginStreak',
+            'party',
+          'grimoire',
+          'unlockedSkills',
+          'skillProgress',
+          'skillMasteries',
+          'booksXP',
+            'createdAt',
             'updatedAt'
           ]);
 

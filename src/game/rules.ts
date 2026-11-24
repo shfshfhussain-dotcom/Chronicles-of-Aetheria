@@ -8,15 +8,93 @@ import {
   WORLD_TILES,
 } from './data';
 import {
+  AccountVaultData,
   BiomeId,
   CharacterCustomization,
   EquipSlot,
+  GameWorldId,
   InventoryEntry,
   KingdomState,
+  MountDef,
   PlayerAttributes,
+  PlayerRace,
+  Rarity,
   SaveSlotData,
+  TargetFps,
   TileType,
 } from './types';
+
+export const DEFAULT_TARGET_FPS: TargetFps = 60;
+const FPS_STORAGE_KEY = 'aetheria_target_fps_v1';
+
+export interface FpsProfileMeta {
+  fps: TargetFps;
+  label: string;
+  tierName: string;
+  frameTimeMs: string;
+  description: string;
+  accentHex: string;
+}
+
+export const FPS_PROFILES: FpsProfileMeta[] = [
+  {
+    fps: 30,
+    label: '30 FPS',
+    tierName: 'Cinematic Saver',
+    frameTimeMs: '33.3 ms',
+    description: 'Smooth capped cinema pacing with minimal battery and GPU load.',
+    accentHex: '#34d399',
+  },
+  {
+    fps: 60,
+    label: '60 FPS',
+    tierName: 'Realm Standard',
+    frameTimeMs: '16.7 ms',
+    description: 'Crisp balanced combat responsiveness tuned for 60Hz monitors.',
+    accentHex: '#38bdf8',
+  },
+  {
+    fps: 120,
+    label: '120 FPS',
+    tierName: 'Ascended Ultra',
+    frameTimeMs: '8.3 ms',
+    description: 'Uncapped high-refresh precision for ultra-fluid dashes, parries, and skill VFX.',
+    accentHex: '#fbbf24',
+  },
+];
+
+export function sanitizeTargetFps(value: unknown): TargetFps {
+  const n = Number(value);
+  if (n === 30 || n === 60 || n === 120) return n;
+  return DEFAULT_TARGET_FPS;
+}
+
+export function getFrameIntervalMs(fps: TargetFps): number {
+  const clean = sanitizeTargetFps(fps);
+  return 1000 / clean;
+}
+
+export function loadTargetFps(): TargetFps {
+  if (typeof localStorage === 'undefined') return DEFAULT_TARGET_FPS;
+  try {
+    const raw = localStorage.getItem(FPS_STORAGE_KEY);
+    return raw ? sanitizeTargetFps(raw) : DEFAULT_TARGET_FPS;
+  } catch {
+    return DEFAULT_TARGET_FPS;
+  }
+}
+
+export function saveTargetFps(fps: TargetFps): TargetFps {
+  const clean = sanitizeTargetFps(fps);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(FPS_STORAGE_KEY, String(clean));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return clean;
+}
 
 export function hash2D(x: number, y: number): number {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
@@ -473,7 +551,62 @@ export function computeArmyPower(army: { unitId: string; count: number; level: n
   return Math.round(power);
 }
 
-export function createInitialSave(customization: CharacterCustomization): SaveSlotData {
+export function computeMountAutoRarity(def: {
+  kind: MountDef['kind'];
+  speedBonus: number;
+  armorBonus: number;
+  maxStamina: number;
+  maxHp: number;
+  hasWings?: boolean;
+  hasHorn?: boolean;
+}): { rarity: Rarity; score: number } {
+  const speedPart = Math.max(0, (def.speedBonus - 1.4) * 145);
+  const armorPart = Math.max(0, def.armorBonus * 1.9);
+  const hpPart = Math.max(0, def.maxHp * 0.14);
+  const stamPart = Math.max(0, def.maxStamina * 0.15);
+  const traitPart = (def.hasWings ? 36 : 0) + (def.hasHorn ? 26 : 0) + (def.kind === 'dragon' ? 38 : 0);
+  const score = Math.round(speedPart + armorPart + hpPart + stamPart + traitPart);
+
+  let rarity: Rarity = 'common';
+  if (score >= 210) rarity = 'mythical';
+  else if (score >= 160) rarity = 'legendary';
+  else if (score >= 122) rarity = 'epic';
+  else if (score >= 90) rarity = 'rare';
+  else if (score >= 62) rarity = 'uncommon';
+
+  return { rarity, score };
+}
+
+export function allocateAttributePoints(
+  attributes: PlayerAttributes,
+  availableSkillPoints: number,
+  attr: keyof PlayerAttributes,
+  requestedAmount: number
+): { allocated: number; nextAttributes: PlayerAttributes; remainingSkillPoints: number } {
+  const safeAvail = Math.max(0, Math.floor(availableSkillPoints || 0));
+  const want = Math.max(0, Math.floor(requestedAmount || 0));
+  const allocated = Math.min(safeAvail, want);
+  if (allocated <= 0) {
+    return {
+      allocated: 0,
+      nextAttributes: { ...attributes },
+      remainingSkillPoints: safeAvail,
+    };
+  }
+  return {
+    allocated,
+    nextAttributes: {
+      ...attributes,
+      [attr]: Math.min(9999, Math.max(1, (attributes[attr] || 1) + allocated)),
+    },
+    remainingSkillPoints: safeAvail - allocated,
+  };
+}
+
+export function createInitialSave(
+  customization: CharacterCustomization,
+  vault?: AccountVaultData | null
+): SaveSlotData {
   const originGear: Record<
     CharacterCustomization['originClass'],
     { weapon: string; chest: string; ability: string; str: number; agi: number; int: number; vit: number }
@@ -497,43 +630,107 @@ export function createInitialSave(customization: CharacterCustomization): SaveSl
   };
   const derived = computeDerivedStats(1, attrs, equipment);
 
+  const resolvedRace = sanitizePlayerRace(customization.race || vault?.activeRace);
+  const mergedCustom: CharacterCustomization = vault
+    ? {
+        ...customization,
+        race: resolvedRace,
+        unlockedRaces: Array.from(
+          new Set<PlayerRace>([
+            ...(customization.unlockedRaces || []),
+            ...(vault.unlockedRaces || []),
+            ...(resolvedRace !== 'human' ? [resolvedRace] : []),
+          ])
+        ).slice(0, 4),
+        raceSpinsUsed: Math.max(customization.raceSpinsUsed || 0, vault.raceSpinsUsed || 0),
+      }
+    : customization;
+
+  const baseInventory: InventoryEntry[] = [
+    { instanceId: 'init_wep_axe', itemId: 'nordic_battleaxe', quantity: 1, upgradeLevel: 0 },
+    { instanceId: 'init_wep_bow', itemId: 'hunters_shortbow', quantity: 1, upgradeLevel: 0 },
+    { instanceId: 'init_wep_staff', itemId: 'ember_staff', quantity: 1, upgradeLevel: 0 },
+    { instanceId: 'init_pot1', itemId: 'crimson_potion', quantity: 4, upgradeLevel: 0 },
+    { instanceId: 'init_mana1', itemId: 'mana_draught', quantity: 2, upgradeLevel: 0 },
+    { instanceId: 'init_food1', itemId: 'roasted_venison', quantity: 3, upgradeLevel: 0 },
+    { instanceId: 'init_wood', itemId: 'timber_log', quantity: 12, upgradeLevel: 0 },
+    { instanceId: 'init_iron', itemId: 'iron_ore', quantity: 8, upgradeLevel: 0 },
+  ];
+
+  const equippedIds = new Set(
+    Object.values(equipment)
+      .filter(Boolean)
+      .map((e) => e!.itemId)
+  );
+  const invIds = new Set(baseInventory.map((i) => i.itemId));
+  if (vault?.ownedItemIds) {
+    vault.ownedItemIds.forEach((itemId, idx) => {
+      if (ITEMS[itemId] && !equippedIds.has(itemId) && !invIds.has(itemId)) {
+        baseInventory.push({
+          instanceId: `vault_item_${idx}_${itemId}`,
+          itemId,
+          quantity: 1,
+          upgradeLevel: 0,
+        });
+        invIds.add(itemId);
+      }
+    });
+  }
+
+  const finalAttrs: PlayerAttributes = vault
+    ? {
+        strength: Math.max(attrs.strength, vault.attributes?.strength || attrs.strength),
+        agility: Math.max(attrs.agility, vault.attributes?.agility || attrs.agility),
+        intelligence: Math.max(attrs.intelligence, vault.attributes?.intelligence || attrs.intelligence),
+        vitality: Math.max(attrs.vitality, vault.attributes?.vitality || attrs.vitality),
+      }
+    : attrs;
+  const startLevel = vault ? Math.max(1, vault.highestLevel || 1) : 1;
+  const finalDerived = computeDerivedStats(startLevel, finalAttrs, equipment);
+  const baseAbilities = ['firestorm', 'frost_nova', 'chain_lightning', 'whirlwind_cleave', 'shadow_blink', 'sacred_aegis'];
+  const mergedAbilities = vault
+    ? Array.from(new Set([...baseAbilities, ...(vault.unlockedAbilities || [])]))
+    : baseAbilities;
+  const mergedMounts = vault
+    ? Array.from(new Set(['brown_courser', ...(vault.ownedMounts || [])]))
+    : ['brown_courser'];
+  const mergedCompanions = vault
+    ? Array.from(new Set(['flame_sprite', ...(vault.ownedCompanions || [])]))
+    : ['flame_sprite'];
+  const mergedWorlds: GameWorldId[] = vault
+    ? Array.from(new Set<GameWorldId>(['mortal', ...(vault.unlockedWorlds || [])]))
+    : ['mortal'];
+
   return {
     slotId: 'autosave',
     savedAt: new Date().toISOString(),
-    label: `${customization.name} — Dawnkeep`,
+    label: `${mergedCustom.name} — Dawnkeep`,
     playTimeSec: 0,
-    customization,
-    level: 1,
+    customization: mergedCustom,
+    level: startLevel,
     xp: 0,
-    skillPoints: 1,
-    attributes: attrs,
-    hp: derived.maxHp,
-    stamina: derived.maxStamina,
-    mana: derived.maxMana,
-    gold: 160,
+    skillPoints: vault ? Math.max(1, vault.skillPoints || 1) : 1,
+    attributes: finalAttrs,
+    hp: finalDerived.maxHp,
+    stamina: finalDerived.maxStamina,
+    mana: finalDerived.maxMana,
+    gold: vault ? Math.max(160, vault.gold || 160) : 160,
     // Spawn on wide open cobble road just south of Dawnkeep Citadel gate!
     x: WORLD_CENTER * TILE_SIZE + TILE_SIZE / 2,
     y: (WORLD_CENTER + 3) * TILE_SIZE + TILE_SIZE / 2,
     currentDungeonId: null,
     currentWorldId: 'mortal',
-    unlockedWorlds: ['mortal'],
+    unlockedWorlds: mergedWorlds,
     appliedGrantSeq: 0,
-    inventory: [
-      { instanceId: 'init_wep_axe', itemId: 'nordic_battleaxe', quantity: 1, upgradeLevel: 0 },
-      { instanceId: 'init_wep_bow', itemId: 'hunters_shortbow', quantity: 1, upgradeLevel: 0 },
-      { instanceId: 'init_wep_staff', itemId: 'ember_staff', quantity: 1, upgradeLevel: 0 },
-      { instanceId: 'init_pot1', itemId: 'crimson_potion', quantity: 4, upgradeLevel: 0 },
-      { instanceId: 'init_mana1', itemId: 'mana_draught', quantity: 2, upgradeLevel: 0 },
-      { instanceId: 'init_food1', itemId: 'roasted_venison', quantity: 3, upgradeLevel: 0 },
-      { instanceId: 'init_wood', itemId: 'timber_log', quantity: 12, upgradeLevel: 0 },
-      { instanceId: 'init_iron', itemId: 'iron_ore', quantity: 8, upgradeLevel: 0 },
-    ],
+    inventory: baseInventory,
     equipment,
-    unlockedAbilities: ['firestorm', 'frost_nova', 'chain_lightning', 'whirlwind_cleave', 'shadow_blink', 'sacred_aegis'],
+    unlockedAbilities: mergedAbilities,
     equippedAbilities: [cfg.ability, 'firestorm', 'frost_nova', 'chain_lightning'],
-    ownedMounts: ['brown_courser'],
-    activeMountId: 'brown_courser',
+    ownedMounts: mergedMounts,
+    activeMountId: vault?.activeMountId || 'brown_courser',
     isMounted: false,
+    ownedCompanions: mergedCompanions,
+    activeCompanionId: vault?.activeCompanionId || 'flame_sprite',
     quests: [
       {
         questId: 'quest_dawn_patrol',
@@ -551,7 +748,7 @@ export function createInitialSave(customization: CharacterCustomization): SaveSl
       },
     ],
     discoveredLandmarks: ['dawnkeep_castle'],
-    defeatedBosses: [],
+    defeatedBosses: vault ? [...(vault.defeatedBosses || [])] : [],
     exploredChunks: [],
     openedFeatures: [],
     factionRep: {
@@ -585,5 +782,252 @@ export function createInitialSave(customization: CharacterCustomization): SaveSl
     armyFormation: 'infantry_line',
     timeOfDay: 10.5,
     killsTotal: 0,
+    lastLoginDate: undefined,
+    loginStreak: 1,
+    unlockedSkills: vault ? [...(vault.unlockedSkills || [])] : [],
+    skillProgress: vault ? { ...(vault.skillProgress || {}) } : {},
   };
 }
+
+export interface DailyRewardDefinition {
+  day: number;
+  gold: number;
+  itemId?: string;
+  itemQty?: number;
+  title: string;
+}
+
+export const DAILY_LOGIN_REWARDS: DailyRewardDefinition[] = [
+  { day: 1, gold: 1500, itemId: 'crimson_potion', itemQty: 5, title: 'Day 1: Adventurer Kit' },
+  { day: 2, gold: 3000, itemId: 'timber_log', itemQty: 10, title: 'Day 2: Timber Reserves' },
+  { day: 3, gold: 6000, itemId: 'iron_ore', itemQty: 8, title: 'Day 3: Ironstone Vein' },
+  { day: 4, gold: 12000, itemId: 'sunherb', itemQty: 5, title: 'Day 4: Alchemist Sunherbs' },
+  { day: 5, gold: 18000, itemId: 'shadow_shard', itemQty: 3, title: 'Day 5: Abyssal Soul Shards' },
+  { day: 6, gold: 25000, itemId: 'greater_elixir', itemQty: 2, title: 'Day 6: Sovereign Elixirs' },
+  { day: 7, gold: 50000, itemId: 'dragon_scale', itemQty: 1, title: 'Day 7: Ancient Wyrm Hoard' },
+];
+
+export function getTodayDateString(): string {
+  const d = new Date();
+  return d.toISOString().split('T')[0];
+}
+
+export function checkDailyLoginAvailable(lastLoginDate?: string): boolean {
+  if (!lastLoginDate) return true;
+  const today = getTodayDateString();
+  return lastLoginDate !== today;
+}
+
+export function computeNextLoginStreak(lastLoginDate?: string, currentStreak = 0): { streak: number; isConsecutive: boolean } {
+  if (!lastLoginDate) return { streak: 1, isConsecutive: true };
+  const today = getTodayDateString();
+  if (lastLoginDate === today) return { streak: Math.max(1, currentStreak), isConsecutive: true };
+
+  const lastDate = new Date(lastLoginDate);
+  const nowDate = new Date(today);
+  const diffTime = nowDate.getTime() - lastDate.getTime();
+  const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+
+  if (diffDays === 1) {
+    const nextStreak = (currentStreak % 7) + 1;
+    return { streak: nextStreak, isConsecutive: true };
+  } else if (diffDays > 1) {
+    return { streak: 1, isConsecutive: false };
+  }
+  return { streak: Math.max(1, currentStreak), isConsecutive: true };
+}
+
+// === RACE SELECTION, SPIN-TO-UNLOCK & ADVANTAGES ===
+export const PLAYER_RACES: readonly PlayerRace[] = ['human', 'rabbit', 'devil', 'shark'] as const;
+export const RACE_SPIN_COST_GOLD = 150_000_000; // 150M Gold for 2nd+ spin (1st spin is free)
+
+export interface RaceAdvantageInfo {
+  id: PlayerRace;
+  name: string;
+  tagline: string;
+  accentColor: string;
+  badgeBg: string;
+  passiveLabel: string;
+  skills: {
+    id: string;
+    name: string;
+    keyHint: string;
+    cooldown: number;
+    description: string;
+  }[];
+}
+
+export const RACE_ADVANTAGES: Record<PlayerRace, RaceAdvantageInfo> = {
+  human: {
+    id: 'human',
+    name: 'Human',
+    tagline: 'Celestial Chosen',
+    accentColor: '#fde047',
+    badgeBg: '#422006',
+    passiveLabel: 'Balanced Sovereign Hero',
+    skills: [
+      {
+        id: 'heaven_birds',
+        name: 'Heaven Birds',
+        keyHint: 'R',
+        cooldown: 9,
+        description: 'Celestial birds dive from the sky onto foes and obliterate enemies.',
+      },
+      {
+        id: 'lightning_rain',
+        name: 'Lightning Rain',
+        keyHint: 'Z',
+        cooldown: 12,
+        description: 'Yellow lightning shocks rain from above for 3s, frying enemies.',
+      },
+    ],
+  },
+  rabbit: {
+    id: 'rabbit',
+    name: 'Rabbit',
+    tagline: 'Tempest Leporin',
+    accentColor: '#38bdf8',
+    badgeBg: '#0c233a',
+    passiveLabel: '+35% Movement Speed · Rabbit Ears',
+    skills: [
+      {
+        id: 'blue_shockwave',
+        name: 'Blue Shock Surge',
+        keyHint: 'R',
+        cooldown: 10,
+        description: 'Fires high-speed blue electric shock bolts left & right for 3 seconds.',
+      },
+    ],
+  },
+  shark: {
+    id: 'shark',
+    name: 'Shark',
+    tagline: 'Apex Leviathan',
+    accentColor: '#0ea5e9',
+    badgeBg: '#082f49',
+    passiveLabel: 'Ocean Crest Fin · Hand Catch Finisher',
+    skills: [
+      {
+        id: 'shark_grab',
+        name: 'Jaws Catch & Crush',
+        keyHint: 'T → RMB',
+        cooldown: 8,
+        description: '[T] Grab enemy into your hands for 3.5s. Right-Click [RMB] crushes their neck!',
+      },
+    ],
+  },
+  devil: {
+    id: 'devil',
+    name: 'Devil',
+    tagline: 'Crimson Abyssal',
+    accentColor: '#ef4444',
+    badgeBg: '#3b0a0a',
+    passiveLabel: 'Devil Ears & Horns · Bat Wings',
+    skills: [
+      {
+        id: 'death_hole',
+        name: 'Death Hole',
+        keyHint: 'C',
+        cooldown: 10,
+        description: 'Spawns a black & dark-red Death Hole vortex that crushes and damages enemies.',
+      },
+      {
+        id: 'devil_gate',
+        name: 'Devil Gate',
+        keyHint: 'N',
+        cooldown: 14,
+        description: 'Opens a black & red Devil Gate summoning undead zombies attacking foes for 1890 damage.',
+      },
+      {
+        id: 'inferno_teleport',
+        name: 'Inferno Neck Execution',
+        keyHint: 'V',
+        cooldown: 16,
+        description: 'Grabs enemy by neck, teleports to Inferno World, explodes for 1890 damage and returns.',
+      },
+    ],
+  },
+};
+
+export function sanitizePlayerRace(val: unknown): PlayerRace {
+  return val === 'rabbit' || val === 'devil' || val === 'shark' || val === 'human' ? val : 'human';
+}
+
+export function normalizeUnlockedRaces(raw: unknown): PlayerRace[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<PlayerRace>();
+  for (const item of raw) {
+    if (item === 'human' || item === 'rabbit' || item === 'devil' || item === 'shark') {
+      seen.add(item);
+    }
+  }
+  return Array.from(seen);
+}
+
+export function getRaceSpeedMultiplier(race?: PlayerRace | null): number {
+  return race === 'rabbit' ? 1.35 : 1.0;
+}
+
+export function getRaceSpinCost(spinsUsed: number): number {
+  return Math.max(0, Math.floor(spinsUsed)) <= 0 ? 0 : RACE_SPIN_COST_GOLD;
+}
+
+export interface RaceSpinOutcome {
+  ok: boolean;
+  reason?: string;
+  wonRace: PlayerRace;
+  cost: number;
+  nextUnlocked: PlayerRace[];
+  nextSpinsUsed: number;
+  nextGold: number;
+}
+
+export function performRaceSpin(
+  unlockedRaw: unknown,
+  spinsUsedRaw: number,
+  currentGold: number,
+  rng = Math.random()
+): RaceSpinOutcome {
+  const unlocked = normalizeUnlockedRaces(unlockedRaw);
+  const spinsUsed = Math.max(0, Math.floor(spinsUsedRaw || 0));
+  const cost = getRaceSpinCost(spinsUsed);
+  const pool = PLAYER_RACES.filter((r) => !unlocked.includes(r));
+
+  if (pool.length === 0) {
+    return {
+      ok: false,
+      reason: 'All 4 races are already unlocked!',
+      wonRace: unlocked[0] || 'human',
+      cost: 0,
+      nextUnlocked: unlocked,
+      nextSpinsUsed: spinsUsed,
+      nextGold: currentGold,
+    };
+  }
+
+  if (currentGold < cost) {
+    return {
+      ok: false,
+      reason: `Need ${cost.toLocaleString()} Gold (150M) to spin!`,
+      wonRace: unlocked[0] || 'human',
+      cost,
+      nextUnlocked: unlocked,
+      nextSpinsUsed: spinsUsed,
+      nextGold: currentGold,
+    };
+  }
+
+  const clampedRng = Math.max(0, Math.min(0.999999, rng));
+  const wonRace = pool[Math.floor(clampedRng * pool.length)];
+  const nextUnlocked = [...unlocked, wonRace];
+
+  return {
+    ok: true,
+    wonRace,
+    cost,
+    nextUnlocked,
+    nextSpinsUsed: spinsUsed + 1,
+    nextGold: Math.max(0, currentGold - cost),
+  };
+}
+

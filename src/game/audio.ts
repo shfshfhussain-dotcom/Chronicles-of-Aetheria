@@ -920,9 +920,30 @@ class FantasyAudioManager {
     this.playSfxTone(2640, now + 0.025, 0.25, 'sine', 0.16, 5200, 0.75);
   }
 
+  public playQuake(intensity = 1.0): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playSfxTone(52, now, 0.75 * intensity, 'sawtooth', 0.48 * intensity, 170, 0.85);
+    this.playSfxTone(78, now + 0.04, 0.65 * intensity, 'triangle', 0.4 * intensity, 220, 0.8);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(300, now);
+    lp.frequency.exponentialRampToValueAtTime(50, now + 0.75);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.55 * intensity, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.82);
+    src.connect(lp);
+    lp.connect(ng);
+    this.routeToBus(ng, this.sfxGain, 0.75, 0.35, 0);
+    src.start(now, 0, 0.85);
+  }
+
   public playAbility(school: string): void {
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
     const now = this.ctx.currentTime;
+    this.playQuake(0.9);
     if (school === 'fire') {
       // Ignition boom + blazing noise roar
       this.playSfxTone(160, now, 0.45, 'sawtooth', 0.28, 1200, 0.55);
@@ -1000,6 +1021,163 @@ class FantasyAudioManager {
     }
   }
 
+  public playRaceSpinTick(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playSfxTone(720 + Math.random() * 140, now, 0.045, 'triangle', 0.14, 3200, 0.2);
+  }
+
+  public playRaceUnlockFanfare(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, idx) => {
+      this.playSfxTone(f, now + idx * 0.065, 0.5, 'triangle', 0.22, 4200, 0.72);
+    });
+  }
+
+  public playHeavenBirds(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Celestial angelic choir chord + soaring hawk-dove cry + impact burst
+    [1046.5, 1318.5, 1567.98, 2093].forEach((f, idx) => {
+      this.playSfxTone(f, now + idx * 0.045, 0.55, 'sine', 0.17, 5200, 0.85);
+    });
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1680, now);
+    osc.frequency.exponentialRampToValueAtTime(840, now + 0.38);
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    osc.connect(g);
+    this.routeToBus(g, this.sfxGain, 0.8, 0, 0);
+    osc.start(now);
+    osc.stop(now + 0.44);
+    this.playQuake(0.65);
+  }
+
+  public playLightningRainBolt(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const base = 920 + Math.random() * 480;
+    this.playSfxTone(base, now, 0.11, 'sawtooth', 0.2, 4400, 0.45);
+    this.playSfxTone(base * 1.45, now + 0.02, 0.09, 'square', 0.12, 4600, 0.45);
+    this.playSfxTone(96, now + 0.025, 0.22, 'sawtooth', 0.2, 520, 0.65);
+  }
+
+  public playRabbitBlueShock(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1550, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.11);
+    g.gain.setValueAtTime(0.2, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g);
+    this.routeToBus(g, this.sfxGain, 0.45, 0, 0);
+    osc.start(now);
+    osc.stop(now + 0.13);
+    this.playSfxTone(2150, now, 0.08, 'sine', 0.14, 5200, 0.45);
+  }
+
+  public playSharkGrab(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Rapid water dash surge + sharp jaw clamp
+    this.playSfxTone(240, now, 0.18, 'triangle', 0.28, 1200, 0.45);
+    this.playSfxTone(580, now + 0.05, 0.14, 'sawtooth', 0.24, 2400, 0.4);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1400, now);
+    bp.frequency.exponentialRampToValueAtTime(480, now + 0.2);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.32, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.sfxGain);
+    src.start(now, 0, 0.24);
+  }
+
+  public playSharkNeckCrush(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Sharp bone snap + heavy sub-bass execution shock
+    const snap = this.ctx.createBufferSource();
+    snap.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(2400, now);
+    hp.Q.value = 1.8;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.55, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    snap.connect(hp);
+    hp.connect(ng);
+    ng.connect(this.sfxGain);
+    snap.start(now, 0, 0.12);
+
+    this.playSfxTone(110, now + 0.015, 0.35, 'sawtooth', 0.42, 340, 0.65);
+    this.playSfxTone(56, now + 0.02, 0.45, 'triangle', 0.48, 220, 0.75);
+  }
+
+  public playDevilGateSummon(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playQuake(0.85);
+    [130.81, 196, 261.63, 329.63].forEach((f, idx) => {
+      this.playSfxTone(f, now + idx * 0.08, 0.45, 'sawtooth', 0.2, 1400, 0.7);
+    });
+  }
+
+  public playInfernoExplosion(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playQuake(1.2);
+    this.playSfxTone(65.41, now, 0.7, 'sawtooth', 0.55, 320, 0.85);
+    this.playSfxTone(130.81, now + 0.05, 0.5, 'square', 0.35, 850, 0.75);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(900, now);
+    lp.frequency.exponentialRampToValueAtTime(120, now + 0.6);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.6, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+    src.connect(lp);
+    lp.connect(ng);
+    ng.connect(this.sfxGain);
+    src.start(now, 0, 0.7);
+  }
+
+  public playDevilDeathHole(isPulse = false): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (isPulse) {
+      this.playSfxTone(72, now, 0.24, 'sawtooth', 0.2, 240, 0.7);
+      this.playSfxTone(144, now + 0.02, 0.18, 'triangle', 0.14, 520, 0.65);
+      return;
+    }
+    this.playQuake(1.0);
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.85);
+    g.gain.setValueAtTime(0.36, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    osc.connect(g);
+    this.routeToBus(g, this.sfxGain, 0.85, 0, 0);
+    osc.start(now);
+    osc.stop(now + 0.92);
+    this.playSfxTone(220, now + 0.04, 0.6, 'triangle', 0.2, 680, 0.8);
+  }
+
   private playSfxTone(
     freq: number,
     startTime: number,
@@ -1028,6 +1206,243 @@ class FantasyAudioManager {
     osc.start(startTime);
     osc.stop(startTime + dur + 0.03);
     osc.onended = () => this.disconnectNodes([osc, filter, ...bus]);
+  }
+
+  public playPageSwipe(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1800, now);
+    bp.frequency.exponentialRampToValueAtTime(700, now + 0.22);
+    bp.Q.value = 2.0;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.3, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.sfxGain);
+    src.start(now, 0, 0.26);
+    this.playSfxTone(440, now, 0.08, 'triangle', 0.1, 1200, 0.3);
+  }
+
+  public playSkillUnlock(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98].forEach((f, idx) => {
+      this.playSfxTone(f, now + idx * 0.07, 0.45, 'triangle', 0.22, 3800, 0.7);
+    });
+  }
+
+  public playJusticeGrab(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playSfxTone(145, now, 0.28, 'sawtooth', 0.34, 980, 0.6);
+    this.playSfxTone(72, now + 0.02, 0.34, 'triangle', 0.36, 420, 0.65);
+    this.playSfxTone(440, now + 0.04, 0.2, 'sine', 0.16, 2200, 0.7);
+  }
+
+  public playJusticeDestroy(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playQuake(1.15);
+    const snap = this.ctx.createBufferSource();
+    snap.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2200, now);
+    bp.Q.value = 1.6;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.65, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    snap.connect(bp);
+    bp.connect(ng);
+    this.routeToBus(ng, this.sfxGain, 0.55, 0.15, 0);
+    snap.start(now, 0, 0.18);
+
+    this.playSfxTone(98, now + 0.02, 0.55, 'sawtooth', 0.48, 360, 0.8);
+    this.playSfxTone(46, now + 0.03, 0.75, 'triangle', 0.55, 180, 0.85);
+    this.playSfxTone(196, now + 0.08, 0.42, 'sawtooth', 0.22, 720, 0.85);
+  }
+
+  public playNukeExplosion(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Brief high-energy drop + colossal atomic detonation & lingering shockwave
+    this.playSfxTone(620, now, 0.16, 'sawtooth', 0.22, 2400, 0.6);
+    this.playQuake(1.45);
+    this.playSfxTone(42, now + 0.04, 1.35, 'sawtooth', 0.62, 220, 0.9);
+    this.playSfxTone(58, now + 0.06, 1.25, 'triangle', 0.58, 280, 0.9);
+
+    const blast = this.ctx.createBufferSource();
+    blast.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2400, now + 0.04);
+    lp.frequency.exponentialRampToValueAtTime(95, now + 1.35);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.75, now + 0.04);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
+    blast.connect(lp);
+    lp.connect(ng);
+    this.routeToBus(ng, this.sfxGain, 0.9, 0.3, 0);
+    blast.start(now + 0.04, 0, 1.42);
+  }
+
+  public playDevilGiantTransform(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playQuake(1.25);
+    [65.41, 98, 130.81, 146.83].forEach((f, idx) => {
+      this.playSfxTone(f, now + idx * 0.06, 0.72, 'sawtooth', 0.34, 900, 0.85);
+    });
+    this.playDevilGiantRoar();
+  }
+
+  public playDevilGiantStep(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(84, now);
+    osc.frequency.exponentialRampToValueAtTime(28, now + 0.22);
+    g.gain.setValueAtTime(0.46, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g);
+    this.routeToBus(g, this.sfxGain, 0.45, 0, 0);
+    osc.start(now);
+    osc.stop(now + 0.26);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(260, now);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.24, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    src.connect(lp);
+    lp.connect(ng);
+    ng.connect(this.sfxGain);
+    src.start(now, 0, 0.16);
+  }
+
+  public playDevilGiantRoar(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playQuake(1.1);
+
+    const osc1 = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc1.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(104, now);
+    osc1.frequency.linearRampToValueAtTime(132, now + 0.14);
+    osc1.frequency.exponentialRampToValueAtTime(38, now + 1.05);
+
+    osc2.type = 'square';
+    osc2.frequency.setValueAtTime(52, now);
+    osc2.frequency.exponentialRampToValueAtTime(27, now + 1.05);
+
+    lfo.frequency.value = 26;
+    lfoGain.gain.value = 18;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc1.frequency);
+
+    filter.type = 'lowpass';
+    filter.Q.value = 2.6;
+    filter.frequency.setValueAtTime(1250, now);
+    filter.frequency.exponentialRampToValueAtTime(240, now + 1.05);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.52, now + 0.06);
+    gain.gain.setValueAtTime(0.42, now + 0.48);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.08);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(gain);
+    const bus = this.routeToBus(gain, this.sfxGain, 0.88, 0.22, 0);
+
+    osc1.start(now);
+    osc2.start(now);
+    lfo.start(now);
+    osc1.stop(now + 1.12);
+    osc2.stop(now + 1.12);
+    lfo.stop(now + 1.12);
+    osc1.onended = () => this.disconnectNodes([osc1, osc2, lfo, lfoGain, filter, ...bus]);
+
+    const breath = this.ctx.createBufferSource();
+    breath.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620, now);
+    bp.frequency.exponentialRampToValueAtTime(190, now + 0.95);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.38, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
+    breath.connect(bp);
+    bp.connect(ng);
+    this.routeToBus(ng, this.sfxGain, 0.75, 0, 0);
+    breath.start(now, 0, 1.0);
+  }
+
+  public playRoyalWelcomeFanfare(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [392.0, 523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, idx) => {
+      const t = now + idx * 0.095;
+      this.playSfxTone(f, t, 0.48, 'triangle', 0.24, 3400, 0.75);
+      this.playSfxTone(f * 0.5, t, 0.45, 'sawtooth', 0.11, 1400, 0.55);
+    });
+  }
+
+  public playThroneSit(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+      this.playSfxTone(f, now + idx * 0.055, 0.55, 'sine', 0.18, 4200, 0.8);
+    });
+  }
+
+  public playDevilInvasionHorn(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playQuake(0.95);
+    this.playSfxTone(110, now, 0.75, 'sawtooth', 0.36, 720, 0.75);
+    this.playSfxTone(82.41, now + 0.18, 0.85, 'sawtooth', 0.38, 620, 0.8);
+    this.playSfxTone(73.42, now + 0.42, 0.95, 'triangle', 0.4, 420, 0.85);
+  }
+
+  public playHeavenPurgeZ(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    this.playQuake(1.55);
+    [261.63, 392.0, 523.25, 783.99, 1046.5, 1567.98].forEach((f, idx) => {
+      this.playSfxTone(f, now + idx * 0.045, 0.95, 'triangle', 0.28, 4800, 0.85);
+    });
+    this.playSfxTone(65.41, now + 0.08, 1.25, 'sawtooth', 0.52, 420, 0.9);
+    const roar = this.ctx.createBufferSource();
+    roar.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1600, now + 0.06);
+    bp.frequency.exponentialRampToValueAtTime(220, now + 1.2);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.65, now + 0.06);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+    roar.connect(bp);
+    bp.connect(ng);
+    this.routeToBus(ng, this.sfxGain, 0.9, 0.3, 0);
+    roar.start(now + 0.06, 0, 1.3);
   }
 }
 

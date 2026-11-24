@@ -12,17 +12,18 @@ import {
   Search,
   Server,
   ShieldAlert,
+  Swords,
   Trash2,
   Unlock,
   Users,
   X,
 } from 'lucide-react';
+import { useFirebase } from './FirebaseProvider';
 import {
   createRealmServer,
   deleteRealmServer,
   duplicateRealmServer,
   fetchRealmServers,
-  getClientOwnerId,
   realmSocket,
   updateRealmServer,
 } from '../game/serverClient';
@@ -70,7 +71,8 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
   onJoinServer,
   onClose,
 }) => {
-  const clientOwnerId = useMemo(() => getClientOwnerId(), []);
+  const { user, signingIn, signInWithGoogle } = useFirebase();
+  const hostOwnerId = user?.uid || '';
   const [servers, setServers] = useState<RealmServerInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [pingMs, setPingMs] = useState(realmSocket.pingMs);
@@ -126,9 +128,13 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
   }, []);
 
   const openCreateForm = () => {
+    if (!user) {
+      setErrorMsg('Please sign in with Google first to create and host a real Realm Server.');
+      return;
+    }
     setEditorMode('create');
     setEditingServerId(null);
-    setSrvName(`${customization.name.trim() || 'Sovereign'}'s Citadel`);
+    setSrvName(`${customization.name.trim() || user.displayName || 'Sovereign'}'s Citadel`);
     setSrvMotd('Open realm across all 7 kingdoms. Level up to 350 together.');
     setSrvRegion('EU-West');
     setSrvStatus('online');
@@ -155,14 +161,19 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
 
   const handleSaveServer = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hostOwnerId) {
+      setErrorMsg('Please sign in with Google first to create or update a Realm Server.');
+      return;
+    }
     setSavingServer(true);
     setErrorMsg(null);
     try {
       const payload: RealmServerPayload = {
         name: srvName.trim(),
         motd: srvMotd.trim(),
-        ownerId: clientOwnerId,
-        ownerName: customization.name.trim() || 'Sovereign',
+        ownerId: hostOwnerId,
+        ownerName: customization.name.trim() || user?.displayName || 'Sovereign',
+        ownerEmail: user?.email || undefined,
         region: srvRegion,
         status: srvStatus,
         accessMode: srvAccess,
@@ -186,9 +197,10 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
   };
 
   const handleTogglePower = async (srv: RealmServerInfo) => {
+    if (!hostOwnerId) return;
     try {
       await updateRealmServer(srv.id, {
-        ownerId: clientOwnerId,
+        ownerId: hostOwnerId,
         status: srv.status === 'online' ? 'offline' : 'online',
       });
     } catch (err) {
@@ -197,19 +209,24 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
   };
 
   const handleDelete = async (srv: RealmServerInfo) => {
+    if (!hostOwnerId) return;
     try {
-      await deleteRealmServer(srv.id, clientOwnerId);
+      await deleteRealmServer(srv.id, hostOwnerId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to delete server');
     }
   };
 
   const handleDuplicateAndEdit = async (srv: RealmServerInfo) => {
+    if (!hostOwnerId) {
+      setErrorMsg('Sign in with Google first to clone and host this server.');
+      return;
+    }
     try {
       const copy = await duplicateRealmServer(
         srv.id,
-        clientOwnerId,
-        customization.name.trim() || 'Sovereign'
+        hostOwnerId,
+        customization.name.trim() || user?.displayName || 'Sovereign'
       );
       openEditForm(copy);
     } catch (err) {
@@ -244,12 +261,12 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
         return false;
       }
       if (filter === 'joinable') return s.canJoin;
-      if (filter === 'mine') return s.ownerId === clientOwnerId;
+      if (filter === 'mine') return Boolean(hostOwnerId && s.ownerId === hostOwnerId);
       if (filter === 'pvp') return s.rules.pvpEnabled || s.rules.mode === 'pvp';
       if (filter === 'coop') return s.rules.mode === 'coop';
       return true;
     });
-  }, [servers, search, filter, clientOwnerId]);
+  }, [servers, search, filter, hostOwnerId]);
 
   const onlineCount = servers.filter((s) => s.status === 'online').length;
 
@@ -290,6 +307,17 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
+
+          {!user && !editorMode && (
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={() => void signInWithGoogle()}
+              className="btn-sovereign px-4 py-2 text-[#0b0e14] font-display font-bold text-xs tracking-wider rounded-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              <span>{signingIn ? 'Signing In...' : 'Sign in to Host'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -470,8 +498,16 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
 
               {/* Gameplay Rules & Multipliers */}
               <div className="pt-2 border-t border-[#c89d54]/20 space-y-3">
-                <div className="text-xs font-semibold text-[#c89d54] uppercase tracking-wider">
-                  World &amp; Combat Rules
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-[#c89d54] uppercase tracking-wider">
+                    World &amp; Combat Rules
+                  </div>
+                  {srvRules.mode === 'pvp' && (
+                    <div className="text-[11px] text-[#fca5a5] flex items-center gap-1.5 font-semibold">
+                      <Swords className="w-3.5 h-3.5 text-[#f87171]" />
+                      <span>Spawns players inside the Grand Imperial Coliseum Arena!</span>
+                    </div>
+                  )}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                   <div>
@@ -602,7 +638,7 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
                       ['pvpEnabled', 'PvP Combat'],
                       ['friendlyFire', 'Friendly Fire'],
                       ['keepInventory', 'Keep Inventory'],
-                      ['bossesEnabled', '10 World Bosses'],
+                      ['bossesEnabled', 'World Bosses'],
                     ] as const
                   ).map(([key, label]) => (
                     <label
@@ -664,7 +700,7 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
                       ['joinable', 'Joinable'],
                       ['mine', 'My Realms'],
                       ['coop', 'Co-op'],
-                      ['pvp', 'PvP'],
+                      ['pvp', 'PvP Coliseum'],
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -726,13 +762,22 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
 
               {/* Server Cards */}
               {filteredServers.length === 0 ? (
-                <div className="text-center py-10 text-xs text-[#94a3b8] bg-[#141a24] border border-[#1e293b] rounded-sm">
-                  No realm servers match your filter. Click &ldquo;Create Server&rdquo; to host your own!
+                <div className="text-center py-10 px-4 text-xs text-[#94a3b8] bg-[#141a24] border border-[#1e293b] rounded-sm space-y-2">
+                  <div className="text-sm font-display font-bold text-[#f3ead8]">
+                    No Player-Hosted Realms Live Yet
+                  </div>
+                  <p className="max-w-md mx-auto">
+                    Only real servers created by signed-in Google players appear here.{' '}
+                    {user
+                      ? 'Click "Create Server" to launch a Co-op realm or a PvP Coliseum Arena!'
+                      : 'Sign in with Google above and click "Create Server" to host the first realm.'}
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-2.5">
                   {filteredServers.map((srv) => {
-                    const isMine = srv.ownerId === clientOwnerId;
+                    const isMine = Boolean(hostOwnerId && srv.ownerId === hostOwnerId);
+                    const isColiseum = srv.rules.mode === 'pvp';
                     const modeLabel = MODES.find((m) => m.id === srv.rules.mode)?.label || srv.rules.mode;
                     const statusLabel =
                       srv.status === 'offline'
@@ -770,6 +815,12 @@ export const ServerBrowser: React.FC<ServerBrowserProps> = ({
                             <h3 className="font-display font-bold text-base text-[#f3ead8] truncate">
                               {srv.name}
                             </h3>
+                            {isColiseum && (
+                              <span className="px-2 py-0.5 bg-[#7f1d1d]/50 border border-[#f87171]/60 text-[10px] font-bold text-[#fecaca] rounded-sm flex items-center gap-1">
+                                <Swords className="w-3 h-3" />
+                                Imperial Coliseum
+                              </span>
+                            )}
                             {isMine && (
                               <span className="text-[11px] font-semibold text-[#fde047]">· Your Realm</span>
                             )}
